@@ -25,7 +25,7 @@ Preferences prefs;
 
 uint16_t C_BLACK, C_WHITE, C_DIM, C_PINK, C_MINT, C_AMBER, C_RED, C_BLUE;
 
-enum class Screen { Egg, Hatch, Home, Menu, Care, ConfirmReset, GameSelect, Game, Result, Bye };
+enum class Screen { Egg, Hatch, Home, Stats, Menu, HomeAnim, ConfirmReset, GameSelect, Game, Bye };
 enum class GameId { Run, Apples, Blow, Stars };
 enum class Mood { Happy, Sad, Tired, Sick };
 
@@ -53,6 +53,7 @@ bool displayAsleep = false;
 bool lowBattSaved = false;
 int menuIndex = 0, gameIndex = 0;
 int careKind = 0;  // 0 nourrir 1 laver 2 dormir 3 soigner
+int animKind = 0;  // 0..3 soins, 4 exercice reussi, 5 exercice rate
 GameId gameId = GameId::Run;
 int gameScore = 0;
 bool gameLost = false;  // defaite rapide : moral en baisse
@@ -214,7 +215,11 @@ void go(Screen s) { screen = s; screenSinceMs = millis(); }
 // IMPORTANT couleurs : M5GFX traite par defaut les donnees uint16_t comme
 // du swap565_t (octets inverses). Nos valeurs sont du RGB565 normal, donc
 // setSwapBytes(true) est obligatoire, sinon le rose devient vert d'eau.
-uint16_t spriteBuf[114 * 114];
+// Tampon dimensionne pour le pire cas : sprite large (114x81) affiche
+// en hauteur 104 sur l'accueil -> largeur 146. L'ancien tampon 114x114
+// debordait pour les especes larges (cochon, souris, chien) et
+// corrompait la memoire -> reset en boucle au demarrage.
+uint16_t spriteBuf[160 * 114];
 uint16_t toGray565(uint16_t c) {
     if (c == 0) return 0;  // transparent preserve
     int r = ((c >> 11) & 31) * 255 / 31;
@@ -226,9 +231,12 @@ uint16_t toGray565(uint16_t c) {
 }
 
 void drawSprite(const SpriteDef& def, int cx, int bottomY, int bob = 0,
-                int targetH = 0, bool grayscale = false) {
+                int targetH = 0, bool grayscale = false, int maxW = 160) {
     int h = targetH > 0 ? targetH : def.h;
     int w = std::max(1, def.w * h / def.h);
+    // Garde-fou anti-debordement du tampon, quoi qu'il arrive.
+    if (w > maxW) { h = h * maxW / w; w = maxW; }
+    if (h > 114) { w = w * 114 / h; h = 114; }
     for (int y = 0; y < h; ++y) {
         int sy = y * def.h / h;
         for (int x = 0; x < w; ++x) {
@@ -361,15 +369,21 @@ void drawBattery() {
     }
 }
 
-void drawGauge(const char* label, float v, int y) {
-    fontBody();
-    canvas.setTextColor(C_WHITE, C_BLACK);
-    canvas.setTextDatum(middle_left);
-    canvas.drawString(label, 4, y + 6);
-    canvas.setTextDatum(top_left);
-    canvas.drawRoundRect(64, y, 67, 12, 4, C_DIM);
+// Petit rond de caracteristique, sans nom : rempli de bas en haut
+// proportionnellement a la valeur, couleur selon le niveau,
+// contour toujours visible meme quand il est vide.
+void drawStatDot(int cx, int cy, int r, float v) {
+    v = std::max(0.0f, std::min(100.0f, v));
     uint16_t c = v < 25 ? C_RED : (v < 45 ? C_AMBER : C_MINT);
-    if (v > 2) canvas.fillRoundRect(66, y + 2, static_cast<int>(63 * v / 100), 8, 3, c);
+    int fillTop = cy + r - static_cast<int>(2 * r * v / 100);
+    for (int y = cy - r; y <= cy + r; ++y) {
+        if (y < fillTop) continue;
+        int dy = y - cy;
+        int half = static_cast<int>(sqrtf(static_cast<float>(r * r - dy * dy)));
+        canvas.drawFastHLine(cx - half, y, 2 * half + 1, c);
+    }
+    canvas.drawCircle(cx, cy, r, C_DIM);
+    canvas.drawCircle(cx, cy, r - 1, C_DIM);
 }
 
 void drawHome() {
@@ -377,17 +391,20 @@ void drawHome() {
     fontTitle();
     canvas.setTextColor(pet.dead ? C_DIM : C_PINK, C_BLACK);
     canvas.setTextDatum(middle_left);
-    // Nom court en Font4 ; "Pingouin" tient juste avant la batterie.
-    canvas.drawString(kSpeciesNames[pet.species], 4, 14);
+    // En haut : jours de survie en gros (jour 1 le premier jour),
+    // a la place du nom de l'espece. La batterie reste a droite.
+    char jour[16];
+    snprintf(jour, sizeof(jour), "Jour %lu", pet.ageSec / 86400 + 1);
+    canvas.drawString(jour, 4, 14);
     canvas.setTextDatum(top_left);
     drawBattery();
-    const char* st[4] = {"Naissance", "Bebe", "Enfant", "Adulte"};
+    // Libelles de stade courts : "Naissance" debordait en Font4.
+    const char* st[4] = {"Naiss.", "Bebe", "Enfant", "Adulte"};
     char age[32];
     if (pet.ageSec < 86400)
-        snprintf(age, sizeof(age), "%s %lu h", st[stage()], pet.ageSec / 3600);
+        snprintf(age, sizeof(age), "%s %luh", st[stage()], pet.ageSec / 3600);
     else
-        snprintf(age, sizeof(age), "%s J%lu", st[stage()],
-                 pet.ageSec / 86400 + 1);
+        snprintf(age, sizeof(age), "%s", st[stage()]);
     if (pet.dead) {
         // Pierre tombale derriere la bestiole en niveaux de gris.
         uint16_t stone = canvas.color565(90, 95, 105);
@@ -402,44 +419,80 @@ void drawHome() {
         textCenter("Il est mort", 160, C_RED, true);
         char line[40];
         snprintf(line, sizeof(line), "%s - %s", kSpeciesNames[pet.species],
-                 age);
+                 jour);
         textCenter(line, 190, C_DIM);
         if ((millis() / 500) % 2)
             textCenter("A : nouvel oeuf", 218, C_WHITE);
         canvas.pushSprite(0, 0);
         return;
     }
+    // Accueil epure : juste l'animal en grand, sans ses caracs.
     int bob = (millis() / 450) % 2 ? -2 : 0;  // respiration
     if (pet.species == 0 && stage() >= 1 &&
         (mood() == Mood::Sad || mood() == Mood::Sick)) {
-        drawSprite(kSpriteSad, 67, 134, bob, 104);
+        drawSprite(kSpriteSad, 67, 168, bob, 112, false, 126);
     } else if (pet.species == 0 && stage() >= 1 && mood() == Mood::Tired) {
-        drawSprite(kSpriteTired, 67, 134, bob, 104);
+        drawSprite(kSpriteTired, 67, 168, bob, 112, false, 126);
     } else {
-        drawSprite(kSpeciesSprites[pet.species][stage()], 67, 134, bob, 104);
-        drawMoodBubble(113, 48);
+        drawSprite(kSpeciesSprites[pet.species][stage()], 67, 168, bob, 112,
+                   false, 126);
+        drawMoodBubble(113, 56);
     }
     float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
-    const char* labels[5] = {"Sante", "Faim", "Joie", "Forme", "Propre"};
     int worst = 1;
     for (int i = 2; i < 5; ++i) if (vals[i] < vals[worst]) worst = i;
     // Avertissements sante en gros, impossibles a rater, avant la mort.
     if (pet.health < 25) {
-        if ((millis() / 400) % 2) textCenter("Danger !", 146, C_RED, true);
-        else textCenter("Il va mourir", 146, C_RED, true);
+        if ((millis() / 400) % 2) textCenter("Danger !", 184, C_RED, true);
+        else textCenter("Il va mourir", 184, C_RED, true);
     } else if (pet.health < 50) {
-        textCenter("Il va mal !", 146, C_AMBER, true);
+        textCenter("Il va mal !", 184, C_AMBER, true);
     } else if (millis() < sadUntilMs) {
-        textCenter("Oh non...", 146, C_AMBER, true);
+        textCenter("Oh non...", 184, C_AMBER, true);
     } else if (vals[worst] < 35) {
         const char* msg[5] = {"", "J'ai faim !", "Ennui...", "Fatigue...",
                               "Je suis sale"};
-        textCenter(msg[worst], 146, C_AMBER, true);
+        textCenter(msg[worst], 184, C_AMBER, true);
     } else {
-        textCenter(age, 146, C_DIM, true);
+        textCenter(age, 184, C_DIM, true);
     }
-    for (int i = 0; i < 5; ++i) drawGauge(labels[i], vals[i], 157 + i * 13);
-    drawHints("A menu", "");
+    // En bas : 5 petits ronds plus ou moins pleins, sans nom,
+    // dans l'ordre sante, faim, joie, forme, proprete.
+    for (int i = 0; i < 5; ++i) drawStatDot(19 + i * 24, 211, 9, vals[i]);
+    drawHints("A caracs", "");
+    canvas.pushSprite(0, 0);
+}
+
+// Caracteristiques detaillees : accueil -> A -> caracs -> A -> menu,
+// PWR retourne en arriere a chaque etape.
+void drawStats() {
+    canvas.fillScreen(C_BLACK);
+    textCenter("Caracs", 15, C_PINK, true);
+    const char* st[4] = {"Naiss.", "Bebe", "Enfant", "Adulte"};
+    char sub[40];
+    snprintf(sub, sizeof(sub), "%s - Jour %lu", st[stage()],
+             pet.ageSec / 86400 + 1);
+    textCenter(sub, 38, C_DIM);
+    float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
+    const char* labels[5] = {"Sante", "Faim", "Joie", "Forme", "Propre"};
+    for (int i = 0; i < 5; ++i) {
+        int y = 56 + i * 32;
+        fontTitle();
+        canvas.setTextColor(C_WHITE, C_BLACK);
+        canvas.setTextDatum(middle_left);
+        canvas.drawString(labels[i], 6, y);
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(vals[i]));
+        canvas.setTextDatum(middle_right);
+        canvas.drawString(buf, 129, y);
+        canvas.setTextDatum(top_left);
+        canvas.drawRoundRect(6, y + 13, 123, 11, 5, C_DIM);
+        uint16_t c = vals[i] < 25 ? C_RED : (vals[i] < 45 ? C_AMBER : C_MINT);
+        if (vals[i] > 2)
+            canvas.fillRoundRect(8, y + 15,
+                                 static_cast<int>(119 * vals[i] / 100), 7, 3, c);
+    }
+    drawHints("A menu", "PWR ret");
     canvas.pushSprite(0, 0);
 }
 
@@ -454,57 +507,189 @@ const char* menuItem(int i) {
 }
 
 void drawMenu() {
-    // Menu court : les 7 items sur un seul ecran, sans defilement.
+    // Menu en gros caracteres Font4 : les 6 items sur un seul ecran,
+    // sans defilement (6 lignes de 31 px sous le titre).
     canvas.fillScreen(C_BLACK);
-    textCenter(pet.dead ? "Adieu..." : "S'occuper", 16,
+    textCenter(pet.dead ? "Adieu..." : "S'occuper", 15,
                pet.dead ? C_DIM : C_PINK, true);
     for (int i = 0; i < menuCount(); ++i) {
-        int y = 38 + i * 25;
-        if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 23, 7, C_PINK);
-        fontBody();  // Font2 16 px, lisible
+        int y = 33 + i * 31;
+        if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 29, 8, C_PINK);
+        fontTitle();  // Font4 26 px, gros et lisible
         canvas.setTextColor(i == menuIndex ? C_BLACK : C_WHITE,
                             i == menuIndex ? C_PINK : C_BLACK);
         canvas.setTextDatum(middle_left);
-        canvas.drawString(menuItem(i), 16, y + 12);
+        canvas.drawString(menuItem(i), 16, y + 15);
         canvas.setTextDatum(top_left);
     }
     drawHints("B suiv.", "A ok PWR ret");
     canvas.pushSprite(0, 0);
 }
 
-void drawCare() {
+// ---------- Animation de retour a l'accueil ----------
+// Apres un soin ou un jeu, on revient sur la page d'accueil (meme
+// en-tete Jour/batterie et memes ronds) avec ~2,6 s d'animation :
+// animal en grand qui bouge, particules selon l'action, gros libelle.
+// A ou PWR l'interrompt immediatement.
+void drawApple(int x, int y, int r) {
+    canvas.fillCircle(x - r / 3, y, r * 2 / 3, C_RED);
+    canvas.fillCircle(x + r / 3, y, r * 2 / 3, C_RED);
+    canvas.fillCircle(x, y + r / 3, r * 2 / 3, C_RED);
+    canvas.fillCircle(x - r / 3, y - r / 3, std::max(2, r / 4), C_WHITE);
+    canvas.drawLine(x, y - r + 2, x + r / 3, y - r - 4, C_MINT);
+    canvas.fillEllipse(x + r / 2, y - r - 2, r / 2, r / 4, C_MINT);
+}
+void drawDrop(int x, int y, int r, uint16_t c) {
+    canvas.fillTriangle(x, y - r, x - r * 2 / 3, y + r / 3,
+                        x + r * 2 / 3, y + r / 3, c);
+    canvas.fillCircle(x, y + r / 3, r * 2 / 3, c);
+}
+void drawCross(int x, int y, int r, uint16_t c) {
+    canvas.fillRoundRect(x - r / 3, y - r, 2 * r / 3 + 1, 2 * r, 2, c);
+    canvas.fillRoundRect(x - r, y - r / 3, 2 * r, 2 * r / 3 + 1, 2, c);
+}
+
+// Animal en grand comme sur l'accueil, avec decalage horizontal
+// (balancement/secousse) et vertical (rebonds) propres a l'animation.
+void drawAnimAnimal(int cx, int bottomY, int bob, bool sad) {
+    if (pet.species == 0 && stage() >= 1 && sad) {
+        drawSprite(kSpriteSad, cx, bottomY, bob, 112, false, 126);
+    } else if (pet.species == 0 && stage() >= 1 && animKind == 2) {
+        drawSprite(kSpriteTired, cx, bottomY, bob, 112, false, 126);
+    } else {
+        drawSprite(kSpeciesSprites[pet.species][stage()], cx, bottomY, bob,
+                   112, false, 126);
+    }
+}
+
+void drawHomeAnim() {
     canvas.fillScreen(C_BLACK);
     uint32_t t = millis() - screenSinceMs;
-    drawPico(67, 158, (t / 200) % 2 ? -3 : 0);
-    if (careKind == 0) {  // pomme qui descend
-        int y = 26 + std::min<uint32_t>(t / 8, 62);
-        canvas.fillCircle(67, y, 12, C_RED);
-        canvas.fillCircle(63, y - 4, 3, C_WHITE);
-        canvas.drawLine(67, y - 12, 72, y - 20, C_MINT);
-        textCenter("Miam !", 190, C_WHITE, true);
-    } else if (careKind == 1) {  // bulles
-        for (int i = 0; i < 10; ++i) {
-            int x = 18 + (i * 37) % 100;
-            int y = 150 - (t / 6 + i * 23) % 130;
-            canvas.drawCircle(x, y, 5 + i % 4, C_BLUE);
-        }
-        textCenter("Tout propre", 190, C_WHITE, true);
-    } else if (careKind == 2) {  // Zzz
-        canvas.setTextColor(C_BLUE, C_BLACK);
-        fontTitle();
-        for (int i = 0; i < 3; ++i) {
-            canvas.setCursor(94 + i * 12, 44 - i * 4 - (t / 300) % 4);
-            canvas.print("Z");
-        }
-        textCenter("Bonne nuit", 190, C_WHITE, true);
-    } else {  // coeurs
-        for (int i = 0; i < 5; ++i) {
-            int x = 24 + i * 22;
-            int y = 90 - (t / 10 + i * 17) % 60;
-            drawHeart(x, y, 8, C_PINK);
-        }
-        textCenter("Mieux !", 190, C_WHITE, true);
+    float ph = t / 1000.0f;                       // secondes ecoulees
+    float fade = std::max(0.0f, 1.0f - ph / 2.6f);  // amplitude decroissante
+
+    // Meme en-tete que l'accueil : Jour XX + batterie.
+    fontTitle();
+    canvas.setTextColor(C_PINK, C_BLACK);
+    canvas.setTextDatum(middle_left);
+    char jour[16];
+    snprintf(jour, sizeof(jour), "Jour %lu", pet.ageSec / 86400 + 1);
+    canvas.drawString(jour, 4, 14);
+    canvas.setTextDatum(top_left);
+    drawBattery();
+
+    int cx = 67, bob = 0;
+    const char* label = "";
+    uint16_t labelColor = C_WHITE;
+    if (animKind == 0) {          // Nourrir : machouille en rebondissant
+        bob = -static_cast<int>(fabsf(sinf(ph * 9.0f)) * 5 * fade) - 1;
+        cx += static_cast<int>(sinf(ph * 9.0f) * 2);
+        label = "Miam !";
+    } else if (animKind == 1) {   // Laver : se secoue sous les bulles
+        cx += static_cast<int>(sinf(ph * 22.0f) * 3 * fade);
+        bob = -static_cast<int>(fabsf(sinf(ph * 11.0f)) * 3);
+        label = "Propre !";
+    } else if (animKind == 2) {   // Dormir : respiration lente
+        bob = static_cast<int>(sinf(ph * 2.2f) * 2);
+        label = "Dodo...";
+        labelColor = C_BLUE;
+    } else if (animKind == 3) {   // Soigner : se redresse peu a peu
+        bob = static_cast<int>((1.0f - std::min(1.0f, ph / 1.6f)) * 7) -
+              static_cast<int>(fabsf(sinf(ph * 6.0f)) * 3 * fade);
+        label = "Mieux !";
+        labelColor = C_MINT;
+    } else if (animKind == 4) {   // Exercice reussi : grands sauts
+        bob = -static_cast<int>(fabsf(sinf(ph * 7.0f)) * 11 * fade);
+        cx += static_cast<int>(sinf(ph * 3.5f) * 4);
+        label = "Bravo !";
+        labelColor = C_MINT;
+    } else {                      // Exercice rate : tete basse, larme
+        bob = 4 + static_cast<int>(sinf(ph * 2.5f) * 1.5f);
+        label = "Oh non...";
+        labelColor = C_AMBER;
     }
+    drawAnimAnimal(cx, 168, bob, animKind == 5);
+
+    // Particules selon l'action (positions deterministes, bouclees).
+    if (animKind == 0) {
+        // Pommes qui tombent vers la bouche puis disparaissent.
+        for (int i = 0; i < 3; ++i) {
+            float cyc = fmodf(ph * 0.9f + i * 0.34f, 1.0f);
+            int x = 67 + (i - 1) * 26 +
+                    static_cast<int>((0.5f - cyc) * (i - 1) * 18);
+            int y = 44 + static_cast<int>(cyc * 74);
+            if (cyc < 0.92f) drawApple(x, y, 11);
+        }
+        for (int i = 0; i < 3; ++i) {
+            int x = 28 + i * 40;
+            int y = 128 - static_cast<int>(fmodf(ph * 26 + i * 19, 52));
+            drawHeart(x, y, 7, C_PINK);
+        }
+    } else if (animKind == 1) {
+        for (int i = 0; i < 12; ++i) {
+            int x = 14 + (i * 37) % 108;
+            int y = 168 - static_cast<int>(fmodf(ph * 42 + i * 23, 132));
+            int r = 4 + i % 5;
+            canvas.drawCircle(x, y, r, C_BLUE);
+            canvas.drawCircle(x - r / 3, y - r / 3, std::max(1, r / 4),
+                              C_WHITE);
+        }
+        for (int i = 0; i < 4; ++i) {
+            int x = 30 + i * 26;
+            int y = 52 + static_cast<int>(fmodf(ph * 55 + i * 31, 104));
+            drawDrop(x, y, 6, C_BLUE);
+        }
+    } else if (animKind == 2) {
+        // Zzz de plus en plus grands qui montent en diagonale.
+        for (int i = 0; i < 3; ++i) {
+            float cyc = fmodf(ph * 0.45f + i * 0.34f, 1.0f);
+            int x = 92 + static_cast<int>(cyc * 26);
+            int y = 104 - static_cast<int>(cyc * 62);
+            if (i == 0) fontBody(); else fontTitle();
+            canvas.setTextColor(C_BLUE, C_BLACK);
+            canvas.setTextDatum(middle_center);
+            canvas.drawString("Z", x, y);
+            canvas.setTextDatum(top_left);
+        }
+        for (int i = 0; i < 6; ++i)  // petites etoiles douces
+            if ((t / 350 + i) % 2)
+                drawStar(16 + (i * 41) % 104, 44 + (i * 29) % 70, 4, C_DIM);
+    } else if (animKind == 3) {
+        for (int i = 0; i < 5; ++i) {
+            int x = 22 + i * 23;
+            int y = 150 - static_cast<int>(fmodf(ph * 34 + i * 27, 104));
+            if (i % 2) drawHeart(x, y, 7, C_MINT);
+            else drawCross(x, y, 8, C_MINT);
+        }
+    } else if (animKind == 4) {
+        for (int i = 0; i < 6; ++i) {
+            int x = 18 + (i * 43) % 102;
+            int y = 150 - static_cast<int>(fmodf(ph * 48 + i * 21, 112));
+            if (i % 2) drawStar(x, y, 8, C_AMBER);
+            else drawDrop(x, y, 6, C_BLUE);  // gouttes de sueur
+        }
+    } else {
+        // Larmes qui tombent, coherent avec la baisse de moral.
+        for (int i = 0; i < 2; ++i) {
+            int x = cx + (i ? 24 : -24);
+            int y = 104 + static_cast<int>(fmodf(ph * 46 + i * 26, 52));
+            drawDrop(x, y, 7, C_BLUE);
+        }
+    }
+
+    textCenter(label, 184, labelColor, true);
+    if (animKind >= 4) {  // score du jeu en petit sous le libelle
+        char buf[32];
+        snprintf(buf, sizeof(buf), "Score : %d", gameScore);
+        fontBody();
+        canvas.setTextColor(C_DIM, C_BLACK);
+        canvas.setTextDatum(middle_center);
+        canvas.drawString(buf, 67, 202);
+        canvas.setTextDatum(top_left);
+    }
+    // Memes ronds de caracs qu'a l'accueil.
+    float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
+    for (int i = 0; i < 5; ++i) drawStatDot(19 + i * 24, 219, 8, vals[i]);
     canvas.pushSprite(0, 0);
 }
 
@@ -557,20 +742,20 @@ const char* kGameHelp[] = {"A saut, B bas", "Incline",
 
 void drawGameSelect() {
     canvas.fillScreen(C_BLACK);
-    textCenter("Jouer", 18, C_PINK, true);
+    textCenter("Jouer", 16, C_PINK, true);
     for (int i = 0; i < 4; ++i) {
-        int y = 40 + i * 42;
-        if (i == gameIndex) canvas.fillRoundRect(6, y, 123, 38, 8, C_PINK);
-        fontTitle();
+        int y = 36 + i * 46;
+        if (i == gameIndex) canvas.fillRoundRect(6, y, 123, 43, 8, C_PINK);
+        fontTitle();  // nom du jeu en Font4 26 px
         canvas.setTextColor(i == gameIndex ? C_BLACK : C_WHITE,
                             i == gameIndex ? C_PINK : C_BLACK);
         canvas.setTextDatum(middle_left);
-        canvas.drawString(kGameNames[i], 16, y + 14);
+        canvas.drawString(kGameNames[i], 16, y + 15);
         canvas.setTextDatum(top_left);
         fontBody();
         canvas.setTextColor(i == gameIndex ? C_BLACK : C_DIM,
                             i == gameIndex ? C_PINK : C_BLACK);
-        canvas.setCursor(16, y + 26);
+        canvas.setCursor(16, y + 30);
         canvas.print(kGameHelp[i]);
     }
     drawHints("B suiv.", "A ok PWR ret");
@@ -631,9 +816,11 @@ void endGame(bool toHome = false) {
     pet.hunger = clampGauge(pet.hunger - 3);
     save();
     setPortrait();  // retour automatique en portrait
-    // PWR pendant un jeu : sortie immediate vers l'ecran principal,
-    // joie et score acquis sont sauvegardes ci-dessus.
-    go(toHome ? Screen::Home : Screen::Result);
+    // Retour a l'accueil avec animation d'exercice : sauts et etoiles
+    // si reussi (ou sortie volontaire PWR, jamais punie), tete basse
+    // et larmes si defaite rapide. A/PWR interrompt l'animation.
+    animKind = (!toHome && gameLost) ? 5 : 4;
+    go(Screen::HomeAnim);
     if (gameLost) { beep(160, 250); beep(110, 350); }
     else { beep(880, 90); beep(1180, 120); }
 }
@@ -921,26 +1108,6 @@ bool updateStars(float dt) {
     return false;
 }
 
-void drawResult() {
-    canvas.fillScreen(C_BLACK);
-    drawPico(67, 148, (millis() / 300) % 2 ? -3 : 0);
-    char buf[40];
-    if (gameLost) {
-        textCenter(gameId == GameId::Stars ? "BOUM !" : "Oh non...", 30, C_RED, true);
-        snprintf(buf, sizeof(buf), "Score : %d", gameScore);
-        textCenter(buf, 172, C_WHITE, true);
-        textCenter("Joie -10", 202, C_AMBER, true);
-    } else {
-        for (int i = 0; i < 4; ++i)
-            drawHeart(28 + i * 26, 34 - (millis() / 12 + i * 13) % 22, 6, C_PINK);
-        snprintf(buf, sizeof(buf), "Score : %d", gameScore);
-        textCenter(buf, 172, C_WHITE, true);
-        textCenter("Joie +", 202, C_MINT, true);
-    }
-    drawHints("", "A retour");
-    canvas.pushSprite(0, 0);
-}
-
 // ---------- Actions et boucle ----------
 void doCare(int kind) {
     if (pet.dead) return;
@@ -959,7 +1126,8 @@ void doCare(int kind) {
     }
     save();
     beep(880, 70); beep(1175, 90);
-    go(Screen::Care);
+    animKind = kind;  // animation de retour a l'accueil selon le soin
+    go(Screen::HomeAnim);
 }
 
 void powerOff() {
@@ -998,13 +1166,17 @@ void handleButtons() {
                 save();
                 go(Screen::Egg);  // nouvel oeuf = nouveau tirage
             } else if (M5.BtnA.wasPressed()) {
-                menuIndex = 0; go(Screen::Menu);
+                go(Screen::Stats);
             }
             // Pas d'acces direct aux jeux : Menu -> Jouer uniquement.
             break;
+        case Screen::Stats:
+            if (exitClicked()) go(Screen::Home);
+            if (M5.BtnA.wasPressed()) { menuIndex = 0; go(Screen::Menu); }
+            break;
         case Screen::Menu:
             if (M5.BtnB.wasPressed()) menuIndex = (menuIndex + 1) % menuCount();
-            if (exitClicked()) go(Screen::Home);
+            if (exitClicked()) go(pet.dead ? Screen::Home : Screen::Stats);
             if (M5.BtnA.wasPressed() && pet.dead) {
                 if (menuIndex == 0) go(Screen::ConfirmReset);
                 else powerOff();
@@ -1032,9 +1204,9 @@ void handleButtons() {
             if (exitClicked()) go(Screen::Home);
             if (M5.BtnA.wasPressed()) startGame(static_cast<GameId>(gameIndex));
             break;
-        case Screen::Result:
-            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || exitClicked())
-                go(Screen::Home);
+        case Screen::HomeAnim:
+            // Animation courte et interrompable : A ou PWR -> accueil.
+            if (M5.BtnA.wasPressed() || exitClicked()) go(Screen::Home);
             break;
         default: break;
     }
@@ -1043,8 +1215,11 @@ void handleButtons() {
 }  // namespace
 
 void setup() {
+    Serial.begin(115200);
+    Serial.println("Pico Tamagotchi demarrage");
     auto cfg = M5.config();
     M5.begin(cfg);
+    Serial.println("M5.begin ok");
     M5.Display.setBrightness(80);  // luminosite basse, batterie preservee
     M5.Speaker.setVolume(70);
     C_BLACK = canvas.color565(0, 0, 0);
@@ -1124,17 +1299,17 @@ void loop() {
         (void)done;
     } else {
         handleButtons();
-        if (screen == Screen::Care && now - screenSinceMs > 1800) go(Screen::Home);
+        if (screen == Screen::HomeAnim && now - screenSinceMs > 2600) go(Screen::Home);
         if (screen == Screen::Hatch && now - screenSinceMs > 5000) go(Screen::Home);
         switch (screen) {
             case Screen::Hatch: drawHatch(); break;
             case Screen::Egg: drawEgg(); break;
             case Screen::Home: drawHome(); break;
+            case Screen::Stats: drawStats(); break;
             case Screen::Menu: drawMenu(); break;
-            case Screen::Care: drawCare(); break;
+            case Screen::HomeAnim: drawHomeAnim(); break;
             case Screen::ConfirmReset: drawConfirmReset(); break;
             case Screen::GameSelect: drawGameSelect(); break;
-            case Screen::Result: drawResult(); break;
             default: break;
         }
     }

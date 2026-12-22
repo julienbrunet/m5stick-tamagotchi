@@ -45,10 +45,25 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
 - **Humeur** : le monstre rose change d'expression (heureux, triste aux
   oreilles tombantes, fatigué), les animaux affichent une bulle (larme,
   Zzz, croix de maladie).
-- **Soins** (bouton **A**) : Nourrir, Jouer, Laver, Dormir, Soigner,
-  Éteindre. Pas de « Repartir » tant que l'animal est vivant : on ne
-  recommence pas volontairement, seul un animal mort permet un nouvel
-  œuf depuis l'écran d'accueil.
+- **Accueil épuré** : « Jour XX » (jours de survie) et batterie en haut,
+  l'animal en grand au centre, et en bas 5 petits ronds plus ou moins
+  pleins, sans nom, pour la santé, la faim, la joie, la forme et la
+  propreté. Un appui sur **A** affiche les caractéristiques détaillées
+  (noms en gros, barres et pourcentages), un deuxième appui sur **A**
+  ouvre le menu des soins, **PWR** revient en arrière.
+- **Soins** (menu **S'occuper**, gros caractères sur un seul écran) :
+  Nourrir, Jouer, Laver, Dormir, Soigner, Éteindre. Pas de
+  « Repartir » tant que l'animal est vivant : on ne recommence pas
+  volontairement, seul un animal mort permet un nouvel œuf depuis
+  l'écran d'accueil.
+- **Animations de retour à l'accueil** : après chaque soin et chaque
+  jeu, retour sur la page d'accueil avec ~2,6 s d'animation (animal en
+  grand qui bouge, particules, gros libellé), interrompable par **A**
+  ou **PWR** : pommes et cœurs en mâchant pour Nourrir, bulles et
+  gouttes en se secouant pour Laver, Zzz et respiration lente pour
+  Dormir, croix et cœurs verts en se redressant pour Soigner, sauts,
+  étoiles et gouttes de sueur après un jeu réussi, tête basse et
+  larmes après une défaite rapide.
 - **Batterie** affichée en permanence en haut de l'écran, avec un éclair
   pendant la charge USB.
 - **Sauvegarde** dans la mémoire flash : âge, stade, jauges et scores sont
@@ -87,13 +102,15 @@ une minute. Réussir augmente la joie comme avant.
 Un **appui court sur PWR** (bouton latéral d'alimentation) sort
 immédiatement de n'importe quel mini-jeu et revient à l'écran
 principal (la consigne « PWR sortir » est affichée en gros dans chaque jeu) ;
-la joie et le score acquis sont sauvegardés au passage.
+la joie et le score acquis sont sauvegardés au passage. La fin d'un jeu
+ramène à l'accueil avec l'animation d'exercice (voir plus haut) et le
+score affiché.
 
 ## Commandes
 
 Portrait :
 
-- **A** : menu des soins / valider
+- **A** : accueil → caractéristiques détaillées → menu des soins / valider (l'accueil ne montre que l'animal et 5 ronds de niveau sans nom : santé, faim, joie, forme, propreté)
 - **B** : élément suivant dans les menus (les jeux passent par **Menu → Jouer**, pas d'accès direct depuis l'accueil)
 - **PWR** (bouton latéral d'alimentation) : appui court = retour ; appui long = allumer/éteindre l'appareil
 
