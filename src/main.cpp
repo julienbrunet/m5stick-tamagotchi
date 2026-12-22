@@ -48,6 +48,8 @@ int menuIndex = 0, gameIndex = 0;
 int careKind = 0;  // 0 nourrir 1 laver 2 dormir 3 soigner
 GameId gameId = GameId::Run;
 int gameScore = 0;
+bool gameLost = false;  // defaite rapide : moral en baisse
+uint32_t sadUntilMs = 0;  // expression triste apres une defaite
 uint32_t gameStartMs = 0;
 float secondAccum = 0;
 
@@ -70,7 +72,7 @@ Mood mood() {
                            std::min(pet.energy, pet.clean));
     if (worst < 15) return Mood::Sick;
     if (pet.energy < 30) return Mood::Tired;
-    if (worst < 35) return Mood::Sad;
+    if (worst < 35 || millis() < sadUntilMs) return Mood::Sad;
     return Mood::Happy;
 }
 
@@ -216,8 +218,20 @@ void drawHeart(int x, int y, int r, uint16_t c) {
     canvas.fillTriangle(x - r, y + 1, x + r, y + 1, x, y + r + 3, c);
 }
 void drawStar(int x, int y, int r, uint16_t c) {
-    canvas.fillTriangle(x, y - r, x - r, y + r, x + r, y + r, c);
-    canvas.fillTriangle(x, y + r, x - r, y - r / 3, x + r, y - r / 3, c);
+    // Vraie etoile a 5 branches : polygone a 10 sommets alternant rayon
+    // externe et rayon interne, pointe en haut, rempli en eventail.
+    float px[10], py[10];
+    for (int i = 0; i < 10; ++i) {
+        float rad = (i % 2 == 0) ? r : r * 0.45f;
+        float a = -3.14159265f / 2 + i * 3.14159265f / 5;
+        px[i] = x + rad * cos(a);
+        py[i] = y + rad * sin(a);
+    }
+    for (int i = 0; i < 10; ++i) {
+        int j = (i + 1) % 10;
+        canvas.fillTriangle(x, y, static_cast<int>(px[i]), static_cast<int>(py[i]),
+                            static_cast<int>(px[j]), static_cast<int>(py[j]), c);
+    }
 }
 
 // Grandes polices partout : Font4 (26 px) titres, Font2 (16 px) texte.
@@ -292,7 +306,9 @@ void drawHome() {
     const char* labels[4] = {"Faim", "Joie", "Forme", "Propre"};
     int worst = 0;
     for (int i = 1; i < 4; ++i) if (vals[i] < vals[worst]) worst = i;
-    if (vals[worst] < 35) {
+    if (millis() < sadUntilMs) {
+        textCenter("Oh non...", 152, C_AMBER, true);
+    } else if (vals[worst] < 35) {
         const char* msg[4] = {"J'ai faim !", "Ennui...", "Fatigue...",
                               "Je suis sale"};
         textCenter(msg[worst], 152, C_AMBER, true);
@@ -442,6 +458,9 @@ float runY = 0, runVy = 0, runSpeed = 70, runDist = 0, nextSpawn = 190, groundOf
 bool ducking = false, runOver = false;
 float picoX = 120, picoY = 70;
 struct Drop { float x, y, vy; bool star; };
+struct Bomb { float x, y; uint32_t untilMs; };
+std::vector<Bomb> bombs;
+uint32_t nextBombMs = 0;
 std::vector<Drop> drops;
 float spawnTimer = 0, cloudX = 0, starX = 180, starY = 40;
 int16_t micBuf[256];
@@ -450,7 +469,7 @@ float blowLevel = 0;
 
 void startGame(GameId id) {
     gameId = id;
-    gameScore = 0;
+    gameScore = 0; gameLost = false; bombs.clear(); nextBombMs = 0;
     gameStartMs = millis();
     obstacles.clear(); drops.clear();
     runY = runVy = runDist = groundOff = 0;
@@ -472,7 +491,16 @@ void endGame(bool toHome = false) {
         M5.Speaker.setVolume(70);
     }
     if (gameId == GameId::Run && gameScore > pet.hiRun) pet.hiRun = gameScore;
-    pet.joy = clampGauge(pet.joy + std::min(35, 8 + gameScore / 4));
+    // Moral : defaite rapide = joie -10 (plancher 0) et tristesse 1 min.
+    // Sortie volontaire par C : jamais de punition, petit bonus acquis.
+    if (toHome) {
+        pet.joy = clampGauge(pet.joy + std::min(12, 4 + gameScore / 5));
+    } else if (gameLost) {
+        pet.joy = clampGauge(pet.joy - 10);
+        sadUntilMs = millis() + 60000;
+    } else {
+        pet.joy = clampGauge(pet.joy + std::min(35, 8 + gameScore / 4));
+    }
     pet.energy = clampGauge(pet.energy - 4);
     pet.hunger = clampGauge(pet.hunger - 3);
     save();
@@ -480,7 +508,8 @@ void endGame(bool toHome = false) {
     // C pendant un jeu : sortie immediate vers l'ecran principal,
     // joie et score acquis sont sauvegardes ci-dessus.
     go(toHome ? Screen::Home : Screen::Result);
-    beep(880, 90); beep(1180, 120);
+    if (gameLost) { beep(160, 250); beep(110, 350); }
+    else { beep(880, 90); beep(1180, 120); }
 }
 
 void drawSmallPico(int cx, int bottomY) {
@@ -544,6 +573,7 @@ bool updateRun(float dt) {
         for (auto& o : obstacles) {
             if (34 < o.x + o.w - 3 && 54 > o.x + 3 && top < o.y + o.h - 2 && bottom - 3 > o.y + 4) {
                 runOver = true;
+                if (gameScore < 30) gameLost = true;  // crash trop tot
                 beep(220, 180);
             }
         }
@@ -613,7 +643,7 @@ bool updateApples(float dt) {
     }
     drops.erase(std::remove_if(drops.begin(), drops.end(),
                                [](const Drop& d) { return d.y > 130; }), drops.end());
-    if (elapsed > 30000) { endGame(); return true; }
+    if (elapsed > 30000) { if (gameScore <= 3) gameLost = true; endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     canvas.fillCircle(20, 8, 16, C_MINT); canvas.fillCircle(220, 8, 16, C_MINT);
     canvas.drawFastHLine(0, 113, 240, C_DIM);
@@ -641,14 +671,23 @@ bool updateBlow(float dt) {
         if (M5.Mic.record(micBuf, 256, 16000)) {
             float sum = 0;
             for (int i = 0; i < 256; ++i) sum += std::fabs(static_cast<float>(micBuf[i]));
-            blowLevel = sum / 256;
+            // Lissage : un pic bref ne suffit pas, il faut souffler pour de vrai.
+            blowLevel = blowLevel * 0.55f + (sum / 256) * 0.45f;
         }
     }
-    float power = std::max(0.0f, blowLevel - 900) / 60.0f;
-    if (M5.BtnA.isPressed()) power = std::max(power, 14.0f);  // secours si micro muet
-    cloudX += power * dt * 2.2f;
+    // Seuil haut : seul un souffle franc compte (0..1, sature vers 4400).
+    float power = std::max(0.0f, std::min(1.0f, (blowLevel - 2400) / 2000.0f));
+    if (M5.BtnA.isPressed()) power = std::max(power, 0.85f);  // secours, meme duree
+    if (power > 0.25f) {
+        // ~5,5 s de souffle maximal, ~8 s en souffle moyen, pour chasser le nuage.
+        cloudX += power * 18.0f * dt;
+    } else {
+        // Sans souffle soutenu, le nuage revient : pas de victoire en un pic.
+        cloudX = std::max(0.0f, cloudX - 7.0f * dt);
+    }
     gameScore = static_cast<int>(std::min(100.0f, cloudX));
-    if (cloudX >= 100 || elapsed > 25000) { endGame(); return true; }
+    if (cloudX >= 100) { endGame(); return true; }
+    if (elapsed > 25000) { if (cloudX < 40) gameLost = true; endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     // soleil qui reapparait
     int sunX = 36;
@@ -670,9 +709,17 @@ bool updateBlow(float dt) {
         int ry = 62 + (millis() / 90 + i * 7) % 18;
         canvas.drawLine(rx, ry, rx - 3, ry + 7, C_BLUE);
     }
-    drawSmallPico(52, 112);
-    canvas.drawRoundRect(70, 118, 120, 8, 3, C_DIM);
-    canvas.fillRoundRect(71, 119, static_cast<int>(118 * cloudX / 100), 6, 2, C_MINT);
+    drawSmallPico(40, 112);
+    fontBody();
+    canvas.setTextColor(C_WHITE, C_BLACK);
+    canvas.setTextDatum(middle_left);
+    char pct[8]; snprintf(pct, sizeof(pct), "Nuage %d%%", gameScore);
+    canvas.drawString(pct, 62, 122);
+    canvas.setTextDatum(top_left);
+    canvas.drawRoundRect(128, 115, 54, 13, 4, C_DIM);
+    if (cloudX > 1)
+        canvas.fillRoundRect(130, 117, static_cast<int>(50 * std::min(100.0f, cloudX) / 100), 9, 3, C_MINT);
+    canvas.setTextDatum(top_left);
     textCenter("SOUFFLE !", 16, C_WHITE, true);
     drawExitHint();
     canvas.pushSprite(0, 0);
@@ -692,17 +739,56 @@ bool updateStars(float dt) {
         gameScore++; beep(1320, 70);
         starX = 30 + random(180); starY = 22 + random(75);
     }
+    // Bombes pieges : loin du joueur et de l'etoile, 2 a 3 s de vie,
+    // 1 au debut, jusqu'a 3 quand le score monte. Touchee = perdu.
+    bombs.erase(std::remove_if(bombs.begin(), bombs.end(),
+                               [](const Bomb& b) { return millis() > b.untilMs; }),
+                bombs.end());
+    int maxBombs = std::min(3, 1 + gameScore / 4);
+    if (millis() >= nextBombMs && static_cast<int>(bombs.size()) < maxBombs) {
+        nextBombMs = millis() + 1400 + random(900);
+        for (int tries = 0; tries < 12; ++tries) {
+            float bx = 28 + random(184), by = 38 + random(62);
+            float dp = std::hypot(bx - picoX, by - (picoY - 24));
+            float ds = std::hypot(bx - starX, by - starY);
+            if (dp > 75 && ds > 50) {
+                bombs.push_back({bx, by, millis() + 2000 + random(1000)});
+                break;
+            }
+        }
+    }
+    for (auto& b : bombs) {
+        if (std::hypot(b.x - picoX, b.y - (picoY - 24)) < 26) {
+            gameLost = true; endGame(); return true;
+        }
+    }
     if (elapsed > 30000 || gameScore >= 10) { endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     for (int i = 0; i < 24; ++i)
         canvas.drawPixel((i * 47) % 240, (i * 29) % 120, C_DIM);
-    drawStar(static_cast<int>(starX), static_cast<int>(starY), 10, C_AMBER);
+    drawStar(static_cast<int>(starX), static_cast<int>(starY), 13, C_AMBER);
+    for (auto& b : bombs) {
+        // Clignotement d'avertissement sur la derniere demi-seconde.
+        if (b.untilMs - millis() < 600 && (millis() / 120) % 2) continue;
+        int bx = static_cast<int>(b.x), by = static_cast<int>(b.y);
+        canvas.fillCircle(bx, by, 11, canvas.color565(35, 35, 45));
+        canvas.drawCircle(bx, by, 11, C_DIM);
+        canvas.fillCircle(bx - 4, by - 4, 3, C_WHITE);  // reflet
+        canvas.fillRect(bx - 3, by - 15, 6, 5, C_DIM);  // chapeau
+        canvas.drawLine(bx, by - 15, bx + 5, by - 20, C_AMBER);  // meche
+        if ((millis() / 90) % 2) drawStar(bx + 7, by - 22, 4, C_AMBER);  // etincelle
+    }
     drawSmallPico(static_cast<int>(picoX), static_cast<int>(picoY));
     fontTitle();
     canvas.setTextColor(C_WHITE, C_BLACK);
     canvas.setCursor(6, 2); canvas.printf("Etoiles %d/10", gameScore);
     canvas.setTextDatum(top_right);
     canvas.drawString(String((30000 - elapsed) / 1000) + "s", 234, 2);
+    canvas.setTextDatum(top_left);
+    fontBody();
+    canvas.setTextColor(C_RED, C_BLACK);
+    canvas.setTextDatum(middle_left);
+    canvas.drawString("Evite les bombes !", 6, 126);
     canvas.setTextDatum(top_left);
     drawExitHint();
     canvas.pushSprite(0, 0);
@@ -712,12 +798,19 @@ bool updateStars(float dt) {
 void drawResult() {
     canvas.fillScreen(C_BLACK);
     drawPico(67, 148, (millis() / 300) % 2 ? -3 : 0);
-    for (int i = 0; i < 4; ++i)
-        drawHeart(28 + i * 26, 34 - (millis() / 12 + i * 13) % 22, 6, C_PINK);
     char buf[40];
-    snprintf(buf, sizeof(buf), "Score : %d", gameScore);
-    textCenter(buf, 172, C_WHITE, true);
-    textCenter("Joie +", 202, C_MINT, true);
+    if (gameLost) {
+        textCenter(gameId == GameId::Stars ? "BOUM !" : "Oh non...", 30, C_RED, true);
+        snprintf(buf, sizeof(buf), "Score : %d", gameScore);
+        textCenter(buf, 172, C_WHITE, true);
+        textCenter("Joie -10", 202, C_AMBER, true);
+    } else {
+        for (int i = 0; i < 4; ++i)
+            drawHeart(28 + i * 26, 34 - (millis() / 12 + i * 13) % 22, 6, C_PINK);
+        snprintf(buf, sizeof(buf), "Score : %d", gameScore);
+        textCenter(buf, 172, C_WHITE, true);
+        textCenter("Joie +", 202, C_MINT, true);
+    }
     drawHints("", "A retour");
     canvas.pushSprite(0, 0);
 }

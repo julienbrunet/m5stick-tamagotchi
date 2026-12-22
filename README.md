@@ -49,10 +49,18 @@ Bouton **B** depuis l'écran principal, puis **A** pour lancer :
    sauvegardé.
 2. **Pommes** : incliner l'appareil pour attraper les pommes qui tombent
    (30 s). **A**/**B** déplacent aussi Pico.
-3. **Souffle** : souffler sur le microphone pour chasser le nuage de pluie
-   et faire revenir le soleil (maintenir **A** si le micro ne réagit pas).
+3. **Souffle** : souffler franchement et en continu sur le microphone
+   (5 à 8 s) pour chasser le nuage de pluie et faire revenir le soleil ;
+   si on arrête, le nuage revient. Maintenir **A** donne le même effort
+   si le micro ne réagit pas.
 4. **Étoiles** : incliner l'appareil pour guider Pico vers les étoiles,
-   10 à attraper en 30 s.
+   10 à attraper en 30 s, en évitant les bombes qui apparaissent loin
+   du joueur pour 2 à 3 s : en toucher une, c'est perdu.
+
+Perdre trop tôt fait baisser le moral : crash avant 30 points à la
+course, bombe aux étoiles, 3 pommes ou moins attrapées, nuage chassé
+à moins de 40 % au souffle = **joie −10** et expression triste pendant
+une minute. Réussir augmente la joie comme avant.
 
 **C** sort immédiatement de n'importe quel mini-jeu et revient à l'écran
 principal (la consigne « C sortir » est affichée en gros dans chaque jeu) ;
