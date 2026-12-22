@@ -1,7 +1,9 @@
 # Règles du projet
 
-Jeu type Tamagotchi pour M5StickC Plus2, personnage : **Pico**, petit
-dinosaure pixel simple sur fond noir.
+Vrai Tamagotchi pour M5StickC Plus2, personnage : **Pico**, monstre rose
+kawaii (bébé blob sortant d'un œuf, enfant, adulte) sur fond noir, d'après
+l'image de référence de Juju. Sprites RGB565 dans `src/sprites.h`, générés
+par `tools/make_sprites.py` depuis les planches de personnage validées.
 
 ## Cadre de travail
 
@@ -20,9 +22,11 @@ dinosaure pixel simple sur fond noir.
 - Identifiants de code en anglais, commentaires et textes d'interface en
   français.
 - Commits conventionnels en français.
-- Fond noir, personnage simple avec peu de détails, luminosité basse pour
+- Fond noir, luminosité basse et extinction automatique de l'écran pour
   économiser la batterie.
-- Mini-jeux en paysage 240 × 135, bouton A sous le pouce droit.
+- Écran principal et soins en portrait 135 × 240, sprite le plus grand
+  possible ; bascule en paysage 240 × 135 uniquement pour les mini-jeux,
+  avec retour automatique en portrait à la fin du jeu.
 - Le README documente toute fonctionnalité notable ajoutée ou supprimée.
 
 ## CI et releases
