@@ -1,0 +1,79 @@
+name: Build firmware
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-
+
+      - name: Installer PlatformIO et esptool
+        run: pip install --upgrade platformio esptool
+
+      - name: Compiler le firmware
+        run: pio run -e m5stickc-plus2
+
+      - name: Fabriquer le binaire complet à flasher
+        run: |
+          mkdir -p dist
+          BUILD=.pio/build/m5stickc-plus2
+          BOOT_APP0=$(find ~/.platformio/packages -name boot_app0.bin | head -n 1)
+          test -n "$BOOT_APP0"
+          esptool.py --chip esp32 merge_bin \
+            -o dist/pico-runner-merged.bin \
+            --flash_mode dio --flash_freq 80m --flash_size 8MB \
+            0x1000 "$BUILD/bootloader.bin" \
+            0x8000 "$BUILD/partitions.bin" \
+            0xe000 "$BOOT_APP0" \
+            0x10000 "$BUILD/firmware.bin"
+          cp "$BUILD/firmware.bin" dist/pico-runner-firmware.bin
+          ls -lh dist
+
+      - name: Publier le binaire en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pico-runner-firmware
+          path: dist/*.bin
+          if-no-files-found: error
+
+      - name: Créer la release (main uniquement)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(cat VERSION)
+          TAG="v${VERSION}.${{ github.run_number }}"
+          gh release create "$TAG" dist/*.bin \
+            --title "Pico Runner $TAG" \
+            --notes "Firmware M5StickC Plus2 compilé automatiquement depuis le commit ${{ github.sha }}.
+
+          Flasher le binaire complet (offset 0x0) :
+          esptool.py --chip esp32 --port PORT write_flash 0x0 pico-runner-merged.bin"
