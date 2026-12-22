@@ -36,9 +36,11 @@ const char* kSpeciesNames[kSpeciesCount] = {
 struct Pet {
     bool hatched = false;
     bool chosen = false;     // espece choisie (ecran de choix passe)
+    bool dead = false;       // mort definitive, sauvegardee en flash
     int species = 0;         // 0 = monstre rose, 1..9 = animaux
     uint32_t ageSec = 0;
     float hunger = 80, joy = 80, energy = 90, clean = 90;
+    float health = 100;      // sante affichee, mort a 0
     uint32_t care = 0;       // actions de soin (accelerent l'evolution)
     int hiRun = 0;
     uint32_t lastRtc = 0;    // epoch RTC a la derniere sauvegarde
@@ -76,20 +78,45 @@ int stage() {
     return 3;
 }
 
+// Difficulte croissante : plus Pico grandit, plus ses besoins baissent
+// vite, plus la negligence abime sa sante, moins les soins sont efficaces.
+constexpr float kDecayMult[4] = {0.7f, 1.0f, 1.4f, 1.9f};
+constexpr float kHealthMult[4] = {0.6f, 1.0f, 1.6f, 2.2f};
+constexpr float kCareMult[4] = {1.1f, 1.0f, 0.9f, 0.8f};
+
 Mood mood() {
     float worst = std::min(std::min(pet.hunger, pet.joy),
                            std::min(pet.energy, pet.clean));
-    if (worst < 15) return Mood::Sick;
+    if (pet.health < 50 || worst < 15) return Mood::Sick;
     if (pet.energy < 30) return Mood::Tired;
     if (worst < 35 || millis() < sadUntilMs) return Mood::Sad;
     return Mood::Happy;
 }
 
 void decay(float hours) {
-    pet.hunger = clampGauge(pet.hunger - 6 * hours);
-    pet.joy = clampGauge(pet.joy - 4 * hours);
-    pet.energy = clampGauge(pet.energy - 5 * hours);
-    pet.clean = clampGauge(pet.clean - 3 * hours);
+    if (!pet.hatched || pet.dead) return;
+    int st = stage();
+    float m = kDecayMult[st];
+    pet.hunger = clampGauge(pet.hunger - 6 * m * hours);
+    pet.joy = clampGauge(pet.joy - 4 * m * hours);
+    pet.energy = clampGauge(pet.energy - 5 * m * hours);
+    pet.clean = clampGauge(pet.clean - 3 * m * hours);
+    // Sante : -0,5/h par jauge critique (< 10), multiplie par le stade
+    // (adulte : jusqu'a -4,4/h si tout est critique). Recuperation
+    // +2/h quand toutes les jauges depassent 30. Mort a 0.
+    float vals[4] = {pet.hunger, pet.joy, pet.energy, pet.clean};
+    int critical = 0;
+    bool allOk = true;
+    for (float v : vals) {
+        if (v < 10) critical++;
+        if (v <= 30) allOk = false;
+    }
+    if (critical > 0)
+        pet.health -= 0.5f * critical * kHealthMult[st] * hours;
+    else if (allOk)
+        pet.health += 2.0f * hours;
+    pet.health = clampGauge(pet.health);
+    if (pet.health <= 0) pet.dead = true;
 }
 
 // --- RTC BM8563 -> epoch (secondes), 0 si invalide ---
@@ -113,12 +140,14 @@ void save() {
     pet.lastRtc = rtcEpoch();
     prefs.putBool("hatched", pet.hatched);
     prefs.putBool("chosen", pet.chosen);
+    prefs.putBool("dead", pet.dead);
     prefs.putInt("species", pet.species);
     prefs.putUInt("age", pet.ageSec);
     prefs.putFloat("hunger", pet.hunger);
     prefs.putFloat("joy", pet.joy);
     prefs.putFloat("energy", pet.energy);
     prefs.putFloat("clean", pet.clean);
+    prefs.putFloat("health", pet.health);
     prefs.putUInt("care", pet.care);
     prefs.putInt("hi", pet.hiRun);
     prefs.putUInt("rtc", pet.lastRtc);
@@ -129,24 +158,31 @@ void load() {
     pet.hatched = prefs.getBool("hatched", false);
     // Migration douce : sauvegarde d'avant les especes -> monstre rose.
     pet.chosen = prefs.getBool("chosen", pet.hatched);
+    // Migration douce : sauvegarde d'avant la sante -> vivant, sante 100.
+    pet.dead = prefs.getBool("dead", false);
     pet.species = std::max(0, std::min(kSpeciesCount - 1, prefs.getInt("species", 0)));
     pet.ageSec = prefs.getUInt("age", 0);
     pet.hunger = prefs.getFloat("hunger", 80);
     pet.joy = prefs.getFloat("joy", 80);
     pet.energy = prefs.getFloat("energy", 90);
     pet.clean = prefs.getFloat("clean", 90);
+    pet.health = clampGauge(prefs.getFloat("health", 100));
+    if (pet.health <= 0) pet.dead = true;
     pet.care = prefs.getUInt("care", 0);
     pet.hiRun = prefs.getInt("hi", 0);
     pet.lastRtc = prefs.getUInt("rtc", 0);
-    // Temps ecoule hors tension, plafonne a 3 jours : Pico aura faim et
-    // sera grognon, mais vivant.
+    // Temps ecoule hors tension, plafonne a 3 jours, simule par pas de
+    // 10 min pour que jauges, stade et sante evoluent dans le bon ordre :
+    // une longue absence peut donc tuer Pico, et l'age se fige a la mort.
     uint32_t now = rtcEpoch();
-    if (pet.hatched && now > pet.lastRtc && pet.lastRtc > 0) {
+    if (pet.hatched && !pet.dead && now > pet.lastRtc && pet.lastRtc > 0) {
         uint32_t elapsed = std::min<uint32_t>(now - pet.lastRtc, 3 * 86400);
-        pet.ageSec += elapsed;
-        decay(elapsed / 3600.0f);
-        pet.hunger = std::max(pet.hunger, 5.0f);
-        pet.energy = std::max(pet.energy, 10.0f);
+        while (elapsed > 0 && !pet.dead) {
+            uint32_t step = std::min<uint32_t>(elapsed, 600);
+            pet.ageSec += step;
+            decay(step / 3600.0f);
+            elapsed -= step;
+        }
     }
 }
 
@@ -167,15 +203,26 @@ void go(Screen s) { screen = s; screenSinceMs = millis(); }
 // du swap565_t (octets inverses). Nos valeurs sont du RGB565 normal, donc
 // setSwapBytes(true) est obligatoire, sinon le rose devient vert d'eau.
 uint16_t spriteBuf[114 * 114];
+uint16_t toGray565(uint16_t c) {
+    if (c == 0) return 0;  // transparent preserve
+    int r = ((c >> 11) & 31) * 255 / 31;
+    int g = ((c >> 5) & 63) * 255 / 63;
+    int b = (c & 31) * 255 / 31;
+    int lum = (r * 30 + g * 59 + b * 11) / 100;
+    return static_cast<uint16_t>(((lum >> 3) << 11) | ((lum >> 2) << 5) |
+                                  (lum >> 3));
+}
+
 void drawSprite(const SpriteDef& def, int cx, int bottomY, int bob = 0,
-                int targetH = 0) {
+                int targetH = 0, bool grayscale = false) {
     int h = targetH > 0 ? targetH : def.h;
     int w = std::max(1, def.w * h / def.h);
     for (int y = 0; y < h; ++y) {
         int sy = y * def.h / h;
         for (int x = 0; x < w; ++x) {
             int sx = x * def.w / w;
-            spriteBuf[y * w + x] = kPalette[def.data[sy * def.w + sx]];
+            uint16_t c = kPalette[def.data[sy * def.w + sx]];
+            spriteBuf[y * w + x] = grayscale ? toGray565(c) : c;
         }
     }
     canvas.setSwapBytes(true);
@@ -206,6 +253,19 @@ void drawMoodBubble(int x, int y) {
 }
 
 void drawPico(int cx, int bottomY, int bob = 0) {
+    if (pet.dead) {
+        drawSprite(kSpeciesSprites[pet.species][stage()], cx, bottomY, bob,
+                   0, true);
+        // Yeux en X
+        for (int side = -1; side <= 1; side += 2) {
+            int ex = cx + side * 18, ey = bottomY - 68 + bob;
+            canvas.drawLine(ex - 6, ey - 6, ex + 6, ey + 6, C_WHITE);
+            canvas.drawLine(ex - 6, ey + 6, ex + 6, ey - 6, C_WHITE);
+            canvas.drawLine(ex - 6, ey - 5, ex + 6, ey + 7, C_WHITE);
+            canvas.drawLine(ex - 6, ey + 7, ex + 6, ey - 5, C_WHITE);
+        }
+        return;
+    }
     Mood m = mood();
     if (pet.species == 0 && stage() >= 1 && (m == Mood::Sad || m == Mood::Sick)) {
         drawSprite(kSpriteSad, cx, bottomY, bob);
@@ -303,53 +363,94 @@ void drawGauge(const char* label, float v, int y) {
 void drawHome() {
     canvas.fillScreen(C_BLACK);
     fontTitle();
-    canvas.setTextColor(C_PINK, C_BLACK);
+    canvas.setTextColor(pet.dead ? C_DIM : C_PINK, C_BLACK);
     canvas.setTextDatum(middle_left);
     // Nom court en Font4 ; "Pingouin" tient juste avant la batterie.
     canvas.drawString(kSpeciesNames[pet.species], 4, 14);
     canvas.setTextDatum(top_left);
-    int bob = (millis() / 450) % 2 ? -2 : 0;  // respiration
-    drawPico(67, 140, bob);
     drawBattery();
-    float vals[4] = {pet.hunger, pet.joy, pet.energy, pet.clean};
-    const char* labels[4] = {"Faim", "Joie", "Forme", "Propre"};
-    int worst = 0;
-    for (int i = 1; i < 4; ++i) if (vals[i] < vals[worst]) worst = i;
-    if (millis() < sadUntilMs) {
-        textCenter("Oh non...", 152, C_AMBER, true);
-    } else if (vals[worst] < 35) {
-        const char* msg[4] = {"J'ai faim !", "Ennui...", "Fatigue...",
-                              "Je suis sale"};
-        textCenter(msg[worst], 152, C_AMBER, true);
-    } else {
-        char age[24];
-        const char* st[4] = {"Naissance", "Bebe", "Enfant", "Adulte"};
-        if (stage() == 0) snprintf(age, sizeof(age), "%s", st[stage()]);
-        else if (pet.ageSec < 86400) snprintf(age, sizeof(age), "%s %lu h", st[stage()], pet.ageSec / 3600);
-        else snprintf(age, sizeof(age), "%s J%lu", st[stage()], pet.ageSec / 86400 + 1);
-        textCenter(age, 152, C_DIM, true);
+    const char* st[4] = {"Naissance", "Bebe", "Enfant", "Adulte"};
+    char age[32];
+    if (pet.ageSec < 86400)
+        snprintf(age, sizeof(age), "%s %lu h", st[stage()], pet.ageSec / 3600);
+    else
+        snprintf(age, sizeof(age), "%s J%lu", st[stage()],
+                 pet.ageSec / 86400 + 1);
+    if (pet.dead) {
+        // Pierre tombale derriere la bestiole en niveaux de gris.
+        uint16_t stone = canvas.color565(90, 95, 105);
+        canvas.fillRoundRect(92, 58, 40, 74, 18, stone);
+        canvas.fillRect(88, 126, 48, 8, stone);
+        fontBody();
+        canvas.setTextColor(C_WHITE, stone);
+        canvas.setTextDatum(middle_center);
+        canvas.drawString("RIP", 112, 82);
+        canvas.setTextDatum(top_left);
+        drawPico(52, 140);
+        textCenter("Il est mort", 160, C_RED, true);
+        char line[40];
+        snprintf(line, sizeof(line), "%s - %s", kSpeciesNames[pet.species],
+                 age);
+        textCenter(line, 190, C_DIM);
+        drawHints("A menu", "");
+        canvas.pushSprite(0, 0);
+        return;
     }
-    for (int i = 0; i < 4; ++i) drawGauge(labels[i], vals[i], 164 + i * 15);
+    int bob = (millis() / 450) % 2 ? -2 : 0;  // respiration
+    if (pet.species == 0 && stage() >= 1 &&
+        (mood() == Mood::Sad || mood() == Mood::Sick)) {
+        drawSprite(kSpriteSad, 67, 134, bob, 104);
+    } else if (pet.species == 0 && stage() >= 1 && mood() == Mood::Tired) {
+        drawSprite(kSpriteTired, 67, 134, bob, 104);
+    } else {
+        drawSprite(kSpeciesSprites[pet.species][stage()], 67, 134, bob, 104);
+        drawMoodBubble(113, 48);
+    }
+    float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
+    const char* labels[5] = {"Sante", "Faim", "Joie", "Forme", "Propre"};
+    int worst = 1;
+    for (int i = 2; i < 5; ++i) if (vals[i] < vals[worst]) worst = i;
+    // Avertissements sante en gros, impossibles a rater, avant la mort.
+    if (pet.health < 25) {
+        if ((millis() / 400) % 2) textCenter("Danger !", 146, C_RED, true);
+        else textCenter("Il va mourir", 146, C_RED, true);
+    } else if (pet.health < 50) {
+        textCenter("Il va mal !", 146, C_AMBER, true);
+    } else if (millis() < sadUntilMs) {
+        textCenter("Oh non...", 146, C_AMBER, true);
+    } else if (vals[worst] < 35) {
+        const char* msg[5] = {"", "J'ai faim !", "Ennui...", "Fatigue...",
+                              "Je suis sale"};
+        textCenter(msg[worst], 146, C_AMBER, true);
+    } else {
+        textCenter(age, 146, C_DIM, true);
+    }
+    for (int i = 0; i < 5; ++i) drawGauge(labels[i], vals[i], 157 + i * 13);
     drawHints("A menu", "");
     canvas.pushSprite(0, 0);
 }
 
 const char* kMenuItems[] = {"Nourrir", "Jouer", "Laver", "Dormir",
                             "Soigner", "Eteindre", "Repartir"};
-constexpr int kMenuCount = 7;
+const char* kDeadMenuItems[] = {"Repartir", "Eteindre"};
+int menuCount() { return pet.dead ? 2 : 7; }
+const char* menuItem(int i) {
+    return pet.dead ? kDeadMenuItems[i] : kMenuItems[i];
+}
 
 void drawMenu() {
     // Menu court : les 7 items sur un seul ecran, sans defilement.
     canvas.fillScreen(C_BLACK);
-    textCenter("S'occuper", 16, C_PINK, true);
-    for (int i = 0; i < kMenuCount; ++i) {
+    textCenter(pet.dead ? "Adieu..." : "S'occuper", 16,
+               pet.dead ? C_DIM : C_PINK, true);
+    for (int i = 0; i < menuCount(); ++i) {
         int y = 38 + i * 25;
         if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 23, 7, C_PINK);
         fontBody();  // Font2 16 px, lisible
         canvas.setTextColor(i == menuIndex ? C_BLACK : C_WHITE,
                             i == menuIndex ? C_PINK : C_BLACK);
         canvas.setTextDatum(middle_left);
-        canvas.drawString(kMenuItems[i], 16, y + 12);
+        canvas.drawString(menuItem(i), 16, y + 12);
         canvas.setTextDatum(top_left);
     }
     drawHints("B suiv.", "A ok PWR ret");
@@ -426,7 +527,8 @@ void drawConfirmReset() {
 
 void drawBye() {
     canvas.fillScreen(C_BLACK);
-    if (pet.species == 0) drawSprite(kSpriteTired, 67, 140);
+    if (pet.dead) drawPico(67, 140);
+    else if (pet.species == 0) drawSprite(kSpriteTired, 67, 140);
     else drawSprite(kSpeciesSprites[pet.species][stage()], 67, 140);
     textCenter("A bientot !", 164, C_PINK, true);
     textCenter("Sauvegarde", 200, C_DIM, true);
@@ -826,16 +928,19 @@ void drawResult() {
 
 // ---------- Actions et boucle ----------
 void doCare(int kind) {
+    if (pet.dead) return;
     careKind = kind;
     pet.care++;
-    if (kind == 0) { pet.hunger = clampGauge(pet.hunger + 35); pet.clean = clampGauge(pet.clean - 5); }
-    if (kind == 1) { pet.clean = 100; pet.joy = clampGauge(pet.joy + 5); }
-    if (kind == 2) { pet.energy = clampGauge(pet.energy + 45); }
+    float m = kCareMult[stage()];  // soins moins efficaces en grandissant
+    if (kind == 0) { pet.hunger = clampGauge(pet.hunger + 35 * m); pet.clean = clampGauge(pet.clean - 5); }
+    if (kind == 1) { pet.clean = clampGauge(pet.clean + 70 * m); pet.joy = clampGauge(pet.joy + 5 * m); }
+    if (kind == 2) { pet.energy = clampGauge(pet.energy + 45 * m); }
     if (kind == 3) {
-        pet.hunger = clampGauge(pet.hunger + 15);
-        pet.joy = clampGauge(pet.joy + 15);
-        pet.energy = clampGauge(pet.energy + 15);
-        pet.clean = clampGauge(pet.clean + 15);
+        pet.hunger = clampGauge(pet.hunger + 15 * m);
+        pet.joy = clampGauge(pet.joy + 15 * m);
+        pet.energy = clampGauge(pet.energy + 15 * m);
+        pet.clean = clampGauge(pet.clean + 15 * m);
+        pet.health = clampGauge(pet.health + 12 * m);
     }
     save();
     beep(880, 70); beep(1175, 90);
@@ -877,9 +982,12 @@ void handleButtons() {
             // Pas d'acces direct aux jeux : Menu -> Jouer uniquement.
             break;
         case Screen::Menu:
-            if (M5.BtnB.wasPressed()) menuIndex = (menuIndex + 1) % kMenuCount;
+            if (M5.BtnB.wasPressed()) menuIndex = (menuIndex + 1) % menuCount();
             if (exitClicked()) go(Screen::Home);
-            if (M5.BtnA.wasPressed()) {
+            if (M5.BtnA.wasPressed() && pet.dead) {
+                if (menuIndex == 0) go(Screen::ConfirmReset);
+                else powerOff();
+            } else if (M5.BtnA.wasPressed()) {
                 switch (menuIndex) {
                     case 0: doCare(0); break;
                     case 1: gameIndex = 0; go(Screen::GameSelect); break;
@@ -962,13 +1070,19 @@ void loop() {
         return;
     }
 
-    // Vie en temps reel
-    if (pet.hatched) {
+    // Vie en temps reel (age et jauges figes apres la mort)
+    if (pet.hatched && !pet.dead) {
         secondAccum += dt;
         if (secondAccum >= 1.0f) {
             secondAccum -= 1.0f;
             pet.ageSec++;
             decay(1.0f / 3600.0f);
+            if (pet.dead) {  // mort en direct : accueil immediat
+                save();
+                if (screen == Screen::Game) setPortrait();
+                go(Screen::Home);
+                beep(220, 300); beep(147, 500);
+            }
         }
         if (now - lastSaveMs > 60000) save();  // sauvegarde chaque minute
         int level = M5.Power.getBatteryLevel();

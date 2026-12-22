@@ -22,10 +22,29 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
   24 h), bébé de 1 à 3 jours, enfant de 3 à 7 jours, adulte après 7 jours.
   Chaque soin fait avancer l'évolution de 30 minutes, jusqu'à 12 h
   d'avance au maximum.
-- **Jauges** : faim, joie, énergie et propreté baissent en temps réel.
-  L'humeur suit ses besoins : le monstre rose change d'expression
-  (heureux, triste aux oreilles tombantes, fatigué), les animaux affichent
-  une bulle (larme, Zzz, croix de maladie) — et Pico ne meurt jamais.
+- **Jauges et santé** : santé, faim, joie, énergie et propreté sont
+  affichées sur l'écran principal. La santé (100 au départ) baisse de
+  0,5 point/heure par jauge critique (moins de 10), multiplié par le
+  stade (voir difficulté ci-dessous) ; elle remonte de 2 points/heure
+  quand toutes les jauges dépassent 30, et **Soigner** la restaure aussi.
+  Sous 50, Pico est malade (« Il va mal ! » en gros sur l'accueil) ;
+  sous 25, « Danger ! » / « Il va mourir » clignote. À 0, **Pico meurt** :
+  l'accueil affiche la créature en niveaux de gris, yeux en X, pierre
+  tombale, « Il est mort », son espèce et l'âge atteint. Le menu se
+  réduit alors à **Repartir** (nouvel œuf, nouveau tirage) et
+  **Éteindre** ; la mort est définitive et sauvegardée en flash, y
+  compris si elle survient pendant une absence.
+- **Difficulté croissante** : plus Pico grandit, plus c'est dur de le
+  garder vivant. Décroissance des jauges ×0,7 à la naissance, ×1 bébé,
+  ×1,4 enfant, ×1,9 adulte ; perte de santé en négligence ×0,6 / ×1 /
+  ×1,6 / ×2,2 ; efficacité des soins ×1,1 / ×1 / ×0,9 / ×0,8. En
+  négligence totale depuis des jauges pleines, la mort survient en
+  environ 3 jours pour un nouveau-né, 2,5 jours pour un bébé, moins de
+  2 jours pour un enfant et ~32 h pour un adulte : un adulte soigné au
+  quotidien reste en vie, quelques jours d'oubli sont mortels.
+- **Humeur** : le monstre rose change d'expression (heureux, triste aux
+  oreilles tombantes, fatigué), les animaux affichent une bulle (larme,
+  Zzz, croix de maladie).
 - **Soins** (bouton **A**) : Nourrir, Jouer, Laver, Dormir, Soigner,
   Éteindre, Repartir (confirmation, puis nouvel œuf et nouveau tirage).
 - **Batterie** affichée en permanence en haut de l'écran, avec un éclair
@@ -33,8 +52,9 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
 - **Sauvegarde** dans la mémoire flash : âge, stade, jauges et scores sont
   conservés même batterie vide. Sauvegarde à chaque action, chaque minute,
   avant extinction et quand la batterie devient faible. Au rallumage, le
-  temps écoulé (horloge RTC) est pris en compte, plafonné à 3 jours : Pico
-  aura faim et sera grognon, mais vivant.
+  temps écoulé (horloge RTC) est pris en compte, plafonné à 3 jours et
+  simulé pas à pas : une longue absence peut donc le tuer, et on retrouve
+  alors l'écran de mort au rallumage.
 - **Éteindre** depuis le menu : écran « À bientôt ! », puis extinction
   complète. Rallumage par appui long sur le bouton latéral d'alimentation (**PWR**).
 - L'écran s'éteint tout seul après 30 s d'inactivité ; n'importe quel bouton
