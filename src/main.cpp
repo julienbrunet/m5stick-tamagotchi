@@ -136,8 +136,16 @@ uint32_t rtcEpoch() {
                                  dt.time.minutes * 60 + dt.time.seconds);
 }
 
+// Format de sauvegarde versionne : les nouveaux champs prennent une
+// valeur par defaut a la lecture, un champ inconnu/manquant ne reset
+// jamais l'animal. L'animal survit donc aux mises a jour du firmware
+// (a condition de flasher le binaire update a 0x10000, pas le fusionne
+// a 0x0 qui ecrase la NVS a 0x9000).
+constexpr int kSaveVersion = 2;
+
 void save() {
     pet.lastRtc = rtcEpoch();
+    prefs.putInt("version", kSaveVersion);
     prefs.putBool("hatched", pet.hatched);
     prefs.putBool("chosen", pet.chosen);
     prefs.putBool("dead", pet.dead);
@@ -155,6 +163,10 @@ void save() {
 }
 
 void load() {
+    // Migration douce selon la version : v1 (sans sante/mort) et toute
+    // version inconnue lisent les champs connus avec defauts, sans reset.
+    int version = prefs.getInt("version", 1);
+    (void)version;
     pet.hatched = prefs.getBool("hatched", false);
     // Migration douce : sauvegarde d'avant les especes -> monstre rose.
     pet.chosen = prefs.getBool("chosen", pet.hatched);
@@ -392,7 +404,8 @@ void drawHome() {
         snprintf(line, sizeof(line), "%s - %s", kSpeciesNames[pet.species],
                  age);
         textCenter(line, 190, C_DIM);
-        drawHints("A menu", "");
+        if ((millis() / 500) % 2)
+            textCenter("A : nouvel oeuf", 218, C_WHITE);
         canvas.pushSprite(0, 0);
         return;
     }
@@ -430,10 +443,12 @@ void drawHome() {
     canvas.pushSprite(0, 0);
 }
 
+// Pas de Repartir tant que l'animal est vivant : on ne recommence pas
+// volontairement. Seule la mort permet un nouvel oeuf.
 const char* kMenuItems[] = {"Nourrir", "Jouer", "Laver", "Dormir",
-                            "Soigner", "Eteindre", "Repartir"};
+                            "Soigner", "Eteindre"};
 const char* kDeadMenuItems[] = {"Repartir", "Eteindre"};
-int menuCount() { return pet.dead ? 2 : 7; }
+int menuCount() { return pet.dead ? 2 : 6; }
 const char* menuItem(int i) {
     return pet.dead ? kDeadMenuItems[i] : kMenuItems[i];
 }
@@ -978,7 +993,13 @@ void handleButtons() {
                 go(Screen::Home);
             break;
         case Screen::Home:
-            if (M5.BtnA.wasPressed()) { menuIndex = 0; go(Screen::Menu); }
+            if (M5.BtnA.wasPressed() && pet.dead) {
+                pet = Pet{};
+                save();
+                go(Screen::Egg);  // nouvel oeuf = nouveau tirage
+            } else if (M5.BtnA.wasPressed()) {
+                menuIndex = 0; go(Screen::Menu);
+            }
             // Pas d'acces direct aux jeux : Menu -> Jouer uniquement.
             break;
         case Screen::Menu:
@@ -995,7 +1016,6 @@ void handleButtons() {
                     case 3: doCare(2); break;
                     case 4: doCare(3); break;
                     case 5: powerOff(); break;
-                    case 6: go(Screen::ConfirmReset); break;
                 }
             }
             break;

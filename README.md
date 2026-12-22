@@ -31,8 +31,8 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
   sous 25, « Danger ! » / « Il va mourir » clignote. À 0, **Pico meurt** :
   l'accueil affiche la créature en niveaux de gris, yeux en X, pierre
   tombale, « Il est mort », son espèce et l'âge atteint. Le menu se
-  réduit alors à **Repartir** (nouvel œuf, nouveau tirage) et
-  **Éteindre** ; la mort est définitive et sauvegardée en flash, y
+  réduit alors à **Repartir** et **Éteindre**, et l'accueil propose
+  « A : nouvel œuf » (nouveau tirage) ; la mort est définitive et sauvegardée en flash, y
   compris si elle survient pendant une absence.
 - **Difficulté croissante** : plus Pico grandit, plus c'est dur de le
   garder vivant. Décroissance des jauges ×0,7 à la naissance, ×1 bébé,
@@ -46,7 +46,9 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
   oreilles tombantes, fatigué), les animaux affichent une bulle (larme,
   Zzz, croix de maladie).
 - **Soins** (bouton **A**) : Nourrir, Jouer, Laver, Dormir, Soigner,
-  Éteindre, Repartir (confirmation, puis nouvel œuf et nouveau tirage).
+  Éteindre. Pas de « Repartir » tant que l'animal est vivant : on ne
+  recommence pas volontairement, seul un animal mort permet un nouvel
+  œuf depuis l'écran d'accueil.
 - **Batterie** affichée en permanence en haut de l'écran, avec un éclair
   pendant la charge USB.
 - **Sauvegarde** dans la mémoire flash : âge, stade, jauges et scores sont
@@ -132,10 +134,27 @@ Sous Windows (esptool installé via `pip install esptool`) :
 
 ```powershell
 python -m serial.tools.list_ports
-python -m esptool --chip esp32 --port COMx write-flash 0x0 pico-runner-merged.bin
 ```
 
-Remplacer `COMx` par le port trouvé à la première commande.
+Remplacer `COMx` par le port trouvé à cette commande, puis choisir :
+
+**Mise à jour qui garde l'animal** (recommandé si Pico vit déjà sur
+l'appareil) : flasher le firmware seul à l'offset `0x10000`, la
+sauvegarde en mémoire flash (NVS à `0x9000`) est préservée, et le format
+de sauvegarde versionné migre en douceur (nouveaux champs = valeurs par
+défaut, jamais de reset) :
+
+```powershell
+python -m esptool --chip esp32 --port COMx write-flash 0x10000 pico-tamagotchi-update.bin
+```
+
+**Installation complète** (premier flash, ou repartir de zéro) : le
+binaire fusionné à l'offset `0x0` écrase tout, **y compris la sauvegarde**
+(la zone NVS à `0x9000` est remplie de `0xFF`) :
+
+```powershell
+python -m esptool --chip esp32 --port COMx write-flash 0x0 pico-runner-merged.bin
+```
 
 ### Depuis les sources
 
