@@ -2,8 +2,13 @@
 // 10 creatures au choix (monstre rose + 9 animaux), 4 stades :
 // naissance, bebe, enfant, adulte. Textes en grandes polices (Font2/Font4).
 // Portrait 135x240 pour la vie quotidienne, paysage 240x135 pour les jeux.
-// Boutons portrait : A menu/valider, B suivant (menus), C retour.
-// Boutons paysage  : A action, B secondaire/retour.
+// Boutons portrait : A menu/valider, B suivant (menus),
+//   PWR (bouton lateral d'alimentation) appui court = retour.
+// Boutons paysage  : A action, B secondaire, PWR appui court = sortir.
+// Sur M5StickC Plus2, M5Unified ne mappe que BtnA, BtnB et BtnPWR
+// (pas de BtnC physique) ; BtnPWR passe par le PMIC AXP192 et ne se
+// lit qu'en wasClicked() (appui court relache) / wasHold() (appui
+// long, extinction materielle) : wasPressed() n'y est jamais vrai.
 
 #include <M5Unified.h>
 #include <Preferences.h>
@@ -54,6 +59,10 @@ uint32_t gameStartMs = 0;
 float secondAccum = 0;
 
 void beep(int freq, int ms) { M5.Speaker.tone(freq, ms); }
+
+// Appui court sur le bouton lateral d'alimentation (PWR) : retour/sortie.
+// L'appui long reste l'extinction materielle geree par le PMIC.
+bool exitClicked() { return M5.BtnPWR.wasClicked(); }
 float clampGauge(float v) { return std::max(0.0f, std::min(100.0f, v)); }
 
 int stage() {
@@ -343,7 +352,7 @@ void drawMenu() {
         canvas.drawString(kMenuItems[i], 16, y + 12);
         canvas.setTextDatum(top_left);
     }
-    drawHints("B suiv.", "A ok  C ret.");
+    drawHints("B suiv.", "A ok PWR ret");
     canvas.pushSprite(0, 0);
 }
 
@@ -411,7 +420,7 @@ void drawConfirmReset() {
     textCenter("Nouvelle", 92, C_WHITE, true);
     textCenter("creature ?", 122, C_WHITE, true);
     textCenter("A : oui", 172, C_AMBER, true);
-    textCenter("C : non", 206, C_DIM, true);
+    textCenter("PWR : non", 206, C_DIM, true);
     canvas.pushSprite(0, 0);
 }
 
@@ -447,7 +456,7 @@ void drawGameSelect() {
         canvas.setCursor(16, y + 26);
         canvas.print(kGameHelp[i]);
     }
-    drawHints("B suiv.", "A ok  C ret.");
+    drawHints("B suiv.", "A ok PWR ret");
     canvas.pushSprite(0, 0);
 }
 
@@ -505,7 +514,7 @@ void endGame(bool toHome = false) {
     pet.hunger = clampGauge(pet.hunger - 3);
     save();
     setPortrait();  // retour automatique en portrait
-    // C pendant un jeu : sortie immediate vers l'ecran principal,
+    // PWR pendant un jeu : sortie immediate vers l'ecran principal,
     // joie et score acquis sont sauvegardes ci-dessus.
     go(toHome ? Screen::Home : Screen::Result);
     if (gameLost) { beep(160, 250); beep(110, 350); }
@@ -521,7 +530,7 @@ void drawExitHint() {
     fontBody();
     canvas.setTextColor(C_AMBER, C_BLACK);
     canvas.setTextDatum(middle_right);
-    canvas.drawString("C sortir", 236, 126);
+    canvas.drawString("PWR sortir", 236, 126);
     canvas.setTextDatum(top_left);
 }
 
@@ -538,7 +547,7 @@ bool updateRun(float dt) {
         if (runY <= 0) { runVy = 300; beep(660, 50); }
     }
     if (M5.BtnB.wasPressed() && runOver) { endGame(); return true; }
-    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
+    if (exitClicked()) { endGame(true); return true; }
     if (!runOver) {
         ducking = M5.BtnB.isPressed() && runY <= 0;
         if (runY > 0 || runVy > 0) {
@@ -624,7 +633,7 @@ float tiltY() {
 }
 
 bool updateApples(float dt) {
-    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
+    if (exitClicked()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     picoX += tiltX() * 260 * dt;
     if (M5.BtnA.isPressed()) picoX += 130 * dt;   // secours boutons
@@ -664,7 +673,7 @@ bool updateApples(float dt) {
 }
 
 bool updateBlow(float dt) {
-    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
+    if (exitClicked()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     if (millis() - lastMicMs > 90) {
         lastMicMs = millis();
@@ -727,7 +736,7 @@ bool updateBlow(float dt) {
 }
 
 bool updateStars(float dt) {
-    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
+    if (exitClicked()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     picoX += tiltX() * 240 * dt;
     picoY += tiltY() * 200 * dt;
@@ -860,7 +869,7 @@ void handleButtons() {
             }
             break;
         case Screen::Hatch:
-            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || M5.BtnC.wasPressed())
+            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || exitClicked())
                 go(Screen::Home);
             break;
         case Screen::Home:
@@ -869,7 +878,7 @@ void handleButtons() {
             break;
         case Screen::Menu:
             if (M5.BtnB.wasPressed()) menuIndex = (menuIndex + 1) % kMenuCount;
-            if (M5.BtnC.wasPressed()) go(Screen::Home);
+            if (exitClicked()) go(Screen::Home);
             if (M5.BtnA.wasPressed()) {
                 switch (menuIndex) {
                     case 0: doCare(0); break;
@@ -888,15 +897,15 @@ void handleButtons() {
                 save();
                 go(Screen::Egg);  // nouvel oeuf = nouveau tirage
             }
-            if (M5.BtnC.wasPressed() || M5.BtnB.wasPressed()) go(Screen::Home);
+            if (exitClicked() || M5.BtnB.wasPressed()) go(Screen::Home);
             break;
         case Screen::GameSelect:
             if (M5.BtnB.wasPressed()) gameIndex = (gameIndex + 1) % 4;
-            if (M5.BtnC.wasPressed()) go(Screen::Home);
+            if (exitClicked()) go(Screen::Home);
             if (M5.BtnA.wasPressed()) startGame(static_cast<GameId>(gameIndex));
             break;
         case Screen::Result:
-            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || M5.BtnC.wasPressed())
+            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || exitClicked())
                 go(Screen::Home);
             break;
         default: break;
@@ -933,14 +942,14 @@ void loop() {
     float dt = std::min(0.05f, (now - lastFrameMs) / 1000.0f);
     lastFrameMs = now;
 
-    bool pressed = M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || M5.BtnC.wasPressed();
+    bool pressed = M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || exitClicked();
     if (displayAsleep) {
         if (pressed) {
             M5.Display.wakeup();
             displayAsleep = false;
             lastActivityMs = now;
             // l'appui de reveil ne declenche pas d'action
-            M5.BtnA.wasPressed(); M5.BtnB.wasPressed(); M5.BtnC.wasPressed();
+            M5.BtnA.wasPressed(); M5.BtnB.wasPressed(); exitClicked();
         }
         delay(30);
         return;

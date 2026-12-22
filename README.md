@@ -36,13 +36,13 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
   temps écoulé (horloge RTC) est pris en compte, plafonné à 3 jours : Pico
   aura faim et sera grognon, mais vivant.
 - **Éteindre** depuis le menu : écran « À bientôt ! », puis extinction
-  complète. Rallumage par appui long sur **C**.
+  complète. Rallumage par appui long sur le bouton latéral d'alimentation (**PWR**).
 - L'écran s'éteint tout seul après 30 s d'inactivité ; n'importe quel bouton
   le réveille.
 
 ## Mini-jeux (paysage, remontent la joie)
 
-Bouton **B** depuis l'écran principal, puis **A** pour lancer :
+Depuis l'écran principal : **A** (menu) → **Jouer**, puis **A** pour lancer :
 
 1. **Course** : Pico court et saute par-dessus les cactus et les oiseaux.
    **A** sauter, **B** se baisser (chute rapide en l'air). Meilleur score
@@ -62,8 +62,9 @@ course, bombe aux étoiles, 3 pommes ou moins attrapées, nuage chassé
 à moins de 40 % au souffle = **joie −10** et expression triste pendant
 une minute. Réussir augmente la joie comme avant.
 
-**C** sort immédiatement de n'importe quel mini-jeu et revient à l'écran
-principal (la consigne « C sortir » est affichée en gros dans chaque jeu) ;
+Un **appui court sur PWR** (bouton latéral d'alimentation) sort
+immédiatement de n'importe quel mini-jeu et revient à l'écran
+principal (la consigne « PWR sortir » est affichée en gros dans chaque jeu) ;
 la joie et le score acquis sont sauvegardés au passage.
 
 ## Commandes
@@ -72,9 +73,9 @@ Portrait :
 
 - **A** : menu des soins / valider
 - **B** : élément suivant dans les menus (les jeux passent par **Menu → Jouer**, pas d'accès direct depuis l'accueil)
-- **C** : retour (appui long : allumer/éteindre l'appareil)
+- **PWR** (bouton latéral d'alimentation) : appui court = retour ; appui long = allumer/éteindre l'appareil
 
-Paysage (mini-jeux) : **A** action, **B** secondaire, **C** sortir vers l'écran principal.
+Paysage (mini-jeux) : **A** action, **B** secondaire, **PWR** appui court = sortir vers l'écran principal.
 
 ## Compiler
 
