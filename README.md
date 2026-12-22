@@ -63,7 +63,7 @@ la joie et le score acquis sont sauvegardés au passage.
 Portrait :
 
 - **A** : menu des soins / valider
-- **B** : jeux / élément suivant
+- **B** : élément suivant dans les menus (les jeux passent par **Menu → Jouer**, pas d'accès direct depuis l'accueil)
 - **C** : retour (appui long : allumer/éteindre l'appareil)
 
 Paysage (mini-jeux) : **A** action, **B** secondaire, **C** sortir vers l'écran principal.
@@ -86,8 +86,10 @@ python3 tools/make_sprites.py <rose-evolutions.webp> <rose-expressions.webp> \
     <renard-lapin-chat.webp> <ours-panda-cochon.webp> <souris-pingouin-chien.webp>
 ```
 
-L'interface utilise de grandes polices (Font4 26 px pour les titres et
-menus, Font2 16 px pour le texte) pour rester lisible sur le petit écran.
+L'interface utilise de grandes polices (Font4 26 px pour les titres,
+Font2 16 px pour les items et le texte) pour rester lisible sur le petit
+écran. Les menus sont courts : menu principal et menu des jeux tiennent
+chacun sur un seul écran, sans défilement.
 
 ## Flasher
 

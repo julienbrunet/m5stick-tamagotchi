@@ -2,7 +2,7 @@
 // 10 creatures au choix (monstre rose + 9 animaux), 4 stades :
 // naissance, bebe, enfant, adulte. Textes en grandes polices (Font2/Font4).
 // Portrait 135x240 pour la vie quotidienne, paysage 240x135 pour les jeux.
-// Boutons portrait : A menu/valider, B jeux/suivant, C retour.
+// Boutons portrait : A menu/valider, B suivant (menus), C retour.
 // Boutons paysage  : A action, B secondaire/retour.
 
 #include <M5Unified.h>
@@ -305,29 +305,26 @@ void drawHome() {
         textCenter(age, 152, C_DIM, true);
     }
     for (int i = 0; i < 4; ++i) drawGauge(labels[i], vals[i], 164 + i * 15);
-    drawHints("A soins", "B jeux");
+    drawHints("A menu", "");
     canvas.pushSprite(0, 0);
 }
 
 const char* kMenuItems[] = {"Nourrir", "Jouer", "Laver", "Dormir",
                             "Soigner", "Eteindre", "Repartir"};
 constexpr int kMenuCount = 7;
-constexpr int kMenuVisible = 5;  // gros items, defilement
 
 void drawMenu() {
+    // Menu court : les 7 items sur un seul ecran, sans defilement.
     canvas.fillScreen(C_BLACK);
-    textCenter("S'occuper", 18, C_PINK, true);
-    int first = std::max(0, std::min(menuIndex - kMenuVisible / 2,
-                                     kMenuCount - kMenuVisible));
-    for (int row = 0; row < kMenuVisible; ++row) {
-        int i = first + row;
-        int y = 48 + row * 34;
-        if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 30, 8, C_PINK);
-        fontTitle();
+    textCenter("S'occuper", 16, C_PINK, true);
+    for (int i = 0; i < kMenuCount; ++i) {
+        int y = 38 + i * 25;
+        if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 23, 7, C_PINK);
+        fontBody();  // Font2 16 px, lisible
         canvas.setTextColor(i == menuIndex ? C_BLACK : C_WHITE,
                             i == menuIndex ? C_PINK : C_BLACK);
         canvas.setTextDatum(middle_left);
-        canvas.drawString(kMenuItems[i], 16, y + 16);
+        canvas.drawString(kMenuItems[i], 16, y + 12);
         canvas.setTextDatum(top_left);
     }
     drawHints("B suiv.", "A ok  C ret.");
@@ -413,14 +410,14 @@ void drawBye() {
 }
 
 const char* kGameNames[] = {"Course", "Pommes", "Souffle", "Etoiles"};
-const char* kGameHelp[] = {"A sauter, B bas", "Incline l'appareil",
-                           "Souffle sur le micro", "Incline l'appareil"};
+const char* kGameHelp[] = {"A saut, B bas", "Incline",
+                           "Souffle micro", "Incline"};
 
 void drawGameSelect() {
     canvas.fillScreen(C_BLACK);
     textCenter("Jouer", 18, C_PINK, true);
     for (int i = 0; i < 4; ++i) {
-        int y = 44 + i * 42;
+        int y = 40 + i * 42;
         if (i == gameIndex) canvas.fillRoundRect(6, y, 123, 38, 8, C_PINK);
         fontTitle();
         canvas.setTextColor(i == gameIndex ? C_BLACK : C_WHITE,
@@ -441,7 +438,7 @@ void drawGameSelect() {
 // ---------- Mini-jeux paysage ----------
 struct Obstacle { float x; int w, h, y; bool bird; };
 std::vector<Obstacle> obstacles;
-float runY = 0, runVy = 0, runSpeed = 95, runDist = 0, nextSpawn = 150, groundOff = 0;
+float runY = 0, runVy = 0, runSpeed = 70, runDist = 0, nextSpawn = 190, groundOff = 0;
 bool ducking = false, runOver = false;
 float picoX = 120, picoY = 70;
 struct Drop { float x, y, vy; bool star; };
@@ -457,7 +454,7 @@ void startGame(GameId id) {
     gameStartMs = millis();
     obstacles.clear(); drops.clear();
     runY = runVy = runDist = groundOff = 0;
-    runSpeed = 95; nextSpawn = 150; runOver = false; ducking = false;
+    runSpeed = 70; nextSpawn = 190; runOver = false; ducking = false;
     picoX = 120; picoY = 95; spawnTimer = 0; cloudX = 0; blowLevel = 0;
     starX = 60 + random(140); starY = 25 + random(70);
     setLandscape();
@@ -509,34 +506,34 @@ void drawCactus(int x, int h) {
 bool updateRun(float dt) {
     if (M5.BtnA.wasPressed()) {
         if (runOver) { endGame(); return true; }
-        if (runY <= 0) { runVy = 265; beep(660, 50); }
+        if (runY <= 0) { runVy = 300; beep(660, 50); }
     }
     if (M5.BtnB.wasPressed() && runOver) { endGame(); return true; }
     if (M5.BtnC.wasPressed()) { endGame(true); return true; }
     if (!runOver) {
         ducking = M5.BtnB.isPressed() && runY <= 0;
         if (runY > 0 || runVy > 0) {
-            runVy -= (M5.BtnB.isPressed() ? 1500.0f : 780.0f) * dt;
+            runVy -= (M5.BtnB.isPressed() ? 1100.0f : 620.0f) * dt;
             runY += runVy * dt;
             if (runY <= 0) { runY = 0; runVy = 0; }
         }
-        runSpeed = std::min(215.0f, runSpeed + dt * 2.2f);
+        runSpeed = std::min(140.0f, runSpeed + dt * 1.2f);
         float dx = runSpeed * dt;
         runDist += dx; groundOff += dx;
         gameScore = static_cast<int>(runDist / 10);
         nextSpawn -= dx;
         if (nextSpawn <= 0) {
-            Obstacle o; o.x = 250; o.bird = gameScore > 150 && random(100) < 22;
+            Obstacle o; o.x = 250; o.bird = gameScore > 200 && random(100) < 18;
             if (o.bird) {
                 o.w = 18; o.h = 10;
                 const int hs[3] = {96, 78, 60};
                 o.y = hs[random(3)];
             } else {
-                o.w = random(100) < 30 ? 22 : 10;
-                o.h = 20 + random(12); o.y = 112 - o.h;
+                o.w = random(100) < 25 ? 17 : 9;
+                o.h = 14 + random(8); o.y = 112 - o.h;
             }
             obstacles.push_back(o);
-            nextSpawn = 110 + random(90) + runSpeed * 0.35f;
+            nextSpawn = 150 + random(90) + runSpeed * 0.6f;
         }
         for (auto& o : obstacles) o.x -= dx;
         obstacles.erase(std::remove_if(obstacles.begin(), obstacles.end(),
@@ -545,7 +542,7 @@ bool updateRun(float dt) {
         int bottom = 112 - static_cast<int>(runY);
         int top = bottom - (ducking ? 26 : 46);
         for (auto& o : obstacles) {
-            if (30 < o.x + o.w - 2 && 58 > o.x + 2 && top < o.y + o.h - 1 && bottom - 1 > o.y + 2) {
+            if (34 < o.x + o.w - 3 && 54 > o.x + 3 && top < o.y + o.h - 2 && bottom - 3 > o.y + 4) {
                 runOver = true;
                 beep(220, 180);
             }
@@ -563,7 +560,7 @@ bool updateRun(float dt) {
             canvas.fillRect(x + 7, o.y + 2, 4, 3, C_WHITE);
         } else {
             drawCactus(static_cast<int>(o.x), o.h);
-            if (o.w > 15) drawCactus(static_cast<int>(o.x) + 12, o.h - 6);
+            if (o.w > 12) drawCactus(static_cast<int>(o.x) + 9, o.h - 4);
         }
     }
     drawSmallPico(44, 112 - static_cast<int>(runY) + (ducking ? 14 : 0));
@@ -775,7 +772,7 @@ void handleButtons() {
             break;
         case Screen::Home:
             if (M5.BtnA.wasPressed()) { menuIndex = 0; go(Screen::Menu); }
-            if (M5.BtnB.wasPressed()) { gameIndex = 0; go(Screen::GameSelect); }
+            // Pas d'acces direct aux jeux : Menu -> Jouer uniquement.
             break;
         case Screen::Menu:
             if (M5.BtnB.wasPressed()) menuIndex = (menuIndex + 1) % kMenuCount;
