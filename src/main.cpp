@@ -369,7 +369,7 @@ void drawBattery() {
     }
 }
 
-// Petit rond de caracteristique, sans nom : rempli de bas en haut
+// Petit rond d'etat, sans nom : rempli de bas en haut
 // proportionnellement a la valeur, couleur selon le niveau,
 // contour toujours visible meme quand il est vide.
 void drawStatDot(int cx, int cy, int r, float v) {
@@ -426,7 +426,7 @@ void drawHome() {
         canvas.pushSprite(0, 0);
         return;
     }
-    // Accueil epure : juste l'animal en grand, sans ses caracs.
+    // Accueil epure : juste l'animal en grand, sans le detail de son etat.
     int bob = (millis() / 450) % 2 ? -2 : 0;  // respiration
     if (pet.species == 0 && stage() >= 1 &&
         (mood() == Mood::Sad || mood() == Mood::Sick)) {
@@ -459,38 +459,51 @@ void drawHome() {
     // En bas : 5 petits ronds plus ou moins pleins, sans nom,
     // dans l'ordre sante, faim, joie, forme, proprete.
     for (int i = 0; i < 5; ++i) drawStatDot(19 + i * 24, 211, 9, vals[i]);
-    drawHints("A caracs", "");
+    drawHints("A etat", "");
     canvas.pushSprite(0, 0);
 }
 
-// Caracteristiques detaillees : accueil -> A -> caracs -> A -> menu,
+// Etat detaille : accueil -> A -> etat -> A -> menu,
 // PWR retourne en arriere a chaque etape.
+// Mise en page mesuree : nom a gauche, pourcentage a droite avec un
+// vrai espace entre les deux (largeurs mesurees, taille reduite si
+// besoin), barre sous le texte sans chevauchement, lignes regulieres.
 void drawStats() {
     canvas.fillScreen(C_BLACK);
-    textCenter("Caracs", 15, C_PINK, true);
+    textCenter("Etat", 14, C_PINK, true);
     const char* st[4] = {"Naiss.", "Bebe", "Enfant", "Adulte"};
     char sub[40];
     snprintf(sub, sizeof(sub), "%s - Jour %lu", st[stage()],
              pet.ageSec / 86400 + 1);
-    textCenter(sub, 38, C_DIM);
+    textCenter(sub, 35, C_DIM);
     float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
     const char* labels[5] = {"Sante", "Faim", "Joie", "Forme", "Propre"};
     for (int i = 0; i < 5; ++i) {
-        int y = 56 + i * 32;
-        fontTitle();
+        int y = 56 + i * 34;  // centre du texte, barre a y+12
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(vals[i]));
+        // Font4 reduite a 0,8 (~21 px) : "Propre" + "100%" tiennent
+        // dans les 123 px utiles avec un espace entre les deux.
+        canvas.setFont(&lgfx::fonts::Font4);
+        float scale = 0.8f;
+        canvas.setTextSize(scale);
+        while (scale > 0.55f &&
+               canvas.textWidth(labels[i]) + canvas.textWidth(buf) > 108) {
+            scale -= 0.05f;
+            canvas.setTextSize(scale);
+        }
         canvas.setTextColor(C_WHITE, C_BLACK);
         canvas.setTextDatum(middle_left);
         canvas.drawString(labels[i], 6, y);
-        char buf[8];
-        snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(vals[i]));
         canvas.setTextDatum(middle_right);
         canvas.drawString(buf, 129, y);
         canvas.setTextDatum(top_left);
-        canvas.drawRoundRect(6, y + 13, 123, 11, 5, C_DIM);
+        canvas.setTextSize(1);
+        canvas.drawRoundRect(6, y + 12, 123, 8, 4, C_DIM);
         uint16_t c = vals[i] < 25 ? C_RED : (vals[i] < 45 ? C_AMBER : C_MINT);
         if (vals[i] > 2)
-            canvas.fillRoundRect(8, y + 15,
-                                 static_cast<int>(119 * vals[i] / 100), 7, 3, c);
+            canvas.fillRoundRect(8, y + 14,
+                                 static_cast<int>(119 * vals[i] / 100), 4, 2, c);
     }
     drawHints("A menu", "PWR ret");
     canvas.pushSprite(0, 0);
@@ -687,7 +700,7 @@ void drawHomeAnim() {
         canvas.drawString(buf, 67, 202);
         canvas.setTextDatum(top_left);
     }
-    // Memes ronds de caracs qu'a l'accueil.
+    // Memes ronds d'etat qu'a l'accueil.
     float vals[5] = {pet.health, pet.hunger, pet.joy, pet.energy, pet.clean};
     for (int i = 0; i < 5; ++i) drawStatDot(19 + i * 24, 219, 8, vals[i]);
     canvas.pushSprite(0, 0);

@@ -48,7 +48,7 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
 - **Accueil épuré** : « Jour XX » (jours de survie) et batterie en haut,
   l'animal en grand au centre, et en bas 5 petits ronds plus ou moins
   pleins, sans nom, pour la santé, la faim, la joie, la forme et la
-  propreté. Un appui sur **A** affiche les caractéristiques détaillées
+  propreté. Un appui sur **A** affiche l'écran **État** détaillé
   (noms en gros, barres et pourcentages), un deuxième appui sur **A**
   ouvre le menu des soins, **PWR** revient en arrière.
 - **Soins** (menu **S'occuper**, gros caractères sur un seul écran) :
@@ -110,7 +110,7 @@ score affiché.
 
 Portrait :
 
-- **A** : accueil → caractéristiques détaillées → menu des soins / valider (l'accueil ne montre que l'animal et 5 ronds de niveau sans nom : santé, faim, joie, forme, propreté)
+- **A** : accueil → écran **État** → menu des soins / valider (l'accueil ne montre que l'animal et 5 ronds de niveau sans nom : santé, faim, joie, forme, propreté)
 - **B** : élément suivant dans les menus (les jeux passent par **Menu → Jouer**, pas d'accès direct depuis l'accueil)
 - **PWR** (bouton latéral d'alimentation) : appui court = retour ; appui long = allumer/éteindre l'appareil
 
