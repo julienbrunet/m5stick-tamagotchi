@@ -1,9 +1,13 @@
 # Règles du projet
 
-Vrai Tamagotchi pour M5StickC Plus2, personnage : **Pico**, monstre rose
-kawaii (bébé blob sortant d'un œuf, enfant, adulte) sur fond noir, d'après
-l'image de référence de Juju. Sprites RGB565 dans `src/sprites.h`, générés
-par `tools/make_sprites.py` depuis les planches de personnage validées.
+Vrai Tamagotchi pour M5StickC Plus2, personnage : **Pico**, espèce tirée
+au hasard à l'éclosion parmi 10 créatures (monstre rose kawaii + 9 animaux)
+d'après les images de référence de Juju, 4 stades (naissance, bébé, enfant,
+adulte), croissance lente (24 h / 3 j / 7 j). Sprites indexés 8 bits
+(palette RGB565) dans `src/sprites.h`, générés par `tools/make_sprites.py`
+depuis les planches validées. Attention couleurs : pousser les sprites
+avec `canvas.setSwapBytes(true)`, sinon M5GFX les lit en swap565 et les
+couleurs sont fausses. Textes en grandes polices Font4/Font2 uniquement.
 
 ## Cadre de travail
 

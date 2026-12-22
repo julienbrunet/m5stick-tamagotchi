@@ -1,8 +1,10 @@
 # Pico — Tamagotchi M5StickC Plus2
 
-Vrai petit Tamagotchi pour **M5StickC Plus2** : Pico est un monstre rose
-kawaii qui naît d'un œuf en bébé blob, grandit en enfant puis en adulte, et
-dont il faut s'occuper au quotidien.
+Vrai petit Tamagotchi pour **M5StickC Plus2** : Pico naît d'un œuf
+mystérieux et grandit de la naissance à l'âge adulte. L'espèce est tirée
+au hasard à l'éclosion parmi **10 créatures** — le monstre rose kawaii et
+9 animaux (renard, lapin, chat, ours, panda, cochon, souris, pingouin,
+chien) — puis conservée en mémoire flash pour toute sa vie.
 
 ## Orientation
 
@@ -13,16 +15,19 @@ mini-jeux**, et revient automatiquement en portrait à la fin de chaque jeu.
 
 ## La vie de Pico
 
-- **Premier démarrage** : un œuf bouge à l'écran, un appui sur **A** le fait
-  éclore.
-- **Évolution** : bébé les 6 premières heures, enfant de 6 à 24 h, adulte
-  après 24 h. Les soins réguliers accélèrent l'évolution (jusqu'à 2 h de
-  bonus).
+- **Premier démarrage** : un œuf mystérieux bouge à l'écran, un appui sur
+  **A** le fait éclore — surprise, l'espèce est tirée au hasard et affichée
+  en gros, puis sauvegardée immédiatement.
+- **Évolution lente, 4 stades** : naissance le premier jour (moins de
+  24 h), bébé de 1 à 3 jours, enfant de 3 à 7 jours, adulte après 7 jours.
+  Chaque soin fait avancer l'évolution de 30 minutes, jusqu'à 12 h
+  d'avance au maximum.
 - **Jauges** : faim, joie, énergie et propreté baissent en temps réel.
-  L'expression de Pico suit ses besoins : heureux, triste (oreilles
-  tombantes), fatigué, ou malade si on le néglige — mais il ne meurt jamais.
+  L'humeur suit ses besoins : le monstre rose change d'expression
+  (heureux, triste aux oreilles tombantes, fatigué), les animaux affichent
+  une bulle (larme, Zzz, croix de maladie) — et Pico ne meurt jamais.
 - **Soins** (bouton **A**) : Nourrir, Jouer, Laver, Dormir, Soigner,
-  Éteindre, Recommencer (avec confirmation).
+  Éteindre, Repartir (confirmation, puis nouvel œuf et nouveau tirage).
 - **Batterie** affichée en permanence en haut de l'écran, avec un éclair
   pendant la charge USB.
 - **Sauvegarde** dans la mémoire flash : âge, stade, jauges et scores sont
@@ -49,7 +54,9 @@ Bouton **B** depuis l'écran principal, puis **A** pour lancer :
 4. **Étoiles** : incliner l'appareil pour guider Pico vers les étoiles,
    10 à attraper en 30 s.
 
-**C** quitte un mini-jeu en cours.
+**C** sort immédiatement de n'importe quel mini-jeu et revient à l'écran
+principal (la consigne « C sortir » est affichée en gros dans chaque jeu) ;
+la joie et le score acquis sont sauvegardés au passage.
 
 ## Commandes
 
@@ -59,7 +66,7 @@ Portrait :
 - **B** : jeux / élément suivant
 - **C** : retour (appui long : allumer/éteindre l'appareil)
 
-Paysage (mini-jeux) : **A** action, **B** secondaire, **C** quitter.
+Paysage (mini-jeux) : **A** action, **B** secondaire, **C** sortir vers l'écran principal.
 
 ## Compiler
 
@@ -70,12 +77,17 @@ Paysage (mini-jeux) : **A** action, **B** secondaire, **C** quitter.
 pio run -e m5stickc-plus2
 ```
 
-Les sprites de Pico (`src/sprites.h`, RGB565, noir = transparent) sont
-générés depuis les planches de personnage validées :
+Les sprites (`src/sprites.h`, indexés 8 bits avec palette RGB565 partagée,
+index 0 = transparent, 10 espèces × 4 stades) sont générés depuis les
+planches de personnage validées :
 
 ```sh
-python3 tools/make_sprites.py <planche-evolutions.webp> <planche-expressions.webp>
+python3 tools/make_sprites.py <rose-evolutions.webp> <rose-expressions.webp> \
+    <renard-lapin-chat.webp> <ours-panda-cochon.webp> <souris-pingouin-chien.webp>
 ```
+
+L'interface utilise de grandes polices (Font4 26 px pour les titres et
+menus, Font2 16 px pour le texte) pour rester lisible sur le petit écran.
 
 ## Flasher
 

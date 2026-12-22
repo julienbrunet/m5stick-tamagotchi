@@ -1,5 +1,6 @@
 // Pico - vrai Tamagotchi pour M5StickC Plus2.
-// Monstre rose kawaii : bebe blob sortant d'un oeuf, enfant, adulte.
+// 10 creatures au choix (monstre rose + 9 animaux), 4 stades :
+// naissance, bebe, enfant, adulte. Textes en grandes polices (Font2/Font4).
 // Portrait 135x240 pour la vie quotidienne, paysage 240x135 pour les jeux.
 // Boutons portrait : A menu/valider, B jeux/suivant, C retour.
 // Boutons paysage  : A action, B secondaire/retour.
@@ -19,12 +20,18 @@ Preferences prefs;
 
 uint16_t C_BLACK, C_WHITE, C_DIM, C_PINK, C_MINT, C_AMBER, C_RED, C_BLUE;
 
-enum class Screen { Egg, Home, Menu, Care, ConfirmReset, GameSelect, Game, Result, Bye };
+enum class Screen { Egg, Hatch, Home, Menu, Care, ConfirmReset, GameSelect, Game, Result, Bye };
 enum class GameId { Run, Apples, Blow, Stars };
 enum class Mood { Happy, Sad, Tired, Sick };
 
+const char* kSpeciesNames[kSpeciesCount] = {
+    "Rose", "Renard", "Lapin", "Chat", "Ours",
+    "Panda", "Cochon", "Souris", "Pingouin", "Chien"};
+
 struct Pet {
     bool hatched = false;
+    bool chosen = false;     // espece choisie (ecran de choix passe)
+    int species = 0;         // 0 = monstre rose, 1..9 = animaux
     uint32_t ageSec = 0;
     float hunger = 80, joy = 80, energy = 90, clean = 90;
     uint32_t care = 0;       // actions de soin (accelerent l'evolution)
@@ -48,12 +55,14 @@ void beep(int freq, int ms) { M5.Speaker.tone(freq, ms); }
 float clampGauge(float v) { return std::max(0.0f, std::min(100.0f, v)); }
 
 int stage() {
-    // Bebe < 6 h, enfant 6-24 h, adulte > 24 h ; les soins accelerent
-    // l'evolution (jusqu'a 2 h de bonus).
-    uint32_t eff = pet.ageSec + std::min<uint32_t>(pet.care * 300, 7200);
-    if (eff < 6 * 3600) return 0;
-    if (eff < 24 * 3600) return 1;
-    return 2;
+    // Croissance lente : naissance le 1er jour (< 24 h), bebe 1-3 jours,
+    // enfant 3-7 jours, adulte apres 7 jours. Les soins accelerent
+    // l'evolution (30 min par soin, jusqu'a 12 h d'avance).
+    uint32_t eff = pet.ageSec + std::min<uint32_t>(pet.care * 1800, 12 * 3600);
+    if (eff < 24 * 3600) return 0;
+    if (eff < 3 * 24 * 3600) return 1;
+    if (eff < 7 * 24 * 3600) return 2;
+    return 3;
 }
 
 Mood mood() {
@@ -92,6 +101,8 @@ uint32_t rtcEpoch() {
 void save() {
     pet.lastRtc = rtcEpoch();
     prefs.putBool("hatched", pet.hatched);
+    prefs.putBool("chosen", pet.chosen);
+    prefs.putInt("species", pet.species);
     prefs.putUInt("age", pet.ageSec);
     prefs.putFloat("hunger", pet.hunger);
     prefs.putFloat("joy", pet.joy);
@@ -105,6 +116,9 @@ void save() {
 
 void load() {
     pet.hatched = prefs.getBool("hatched", false);
+    // Migration douce : sauvegarde d'avant les especes -> monstre rose.
+    pet.chosen = prefs.getBool("chosen", pet.hatched);
+    pet.species = std::max(0, std::min(kSpeciesCount - 1, prefs.getInt("species", 0)));
     pet.ageSec = prefs.getUInt("age", 0);
     pet.hunger = prefs.getFloat("hunger", 80);
     pet.joy = prefs.getFloat("joy", 80);
@@ -137,24 +151,60 @@ void setLandscape() {
 }
 void go(Screen s) { screen = s; screenSinceMs = millis(); }
 
-void drawSprite(const uint16_t* data, int w, int h, int cx, int bottomY, int bob = 0) {
-    canvas.pushImage(cx - w / 2, bottomY - h + bob, w, h, data, (uint16_t)0x0000);
+// Decode un sprite indexe 8 bits vers RGB565 puis le pousse.
+// IMPORTANT couleurs : M5GFX traite par defaut les donnees uint16_t comme
+// du swap565_t (octets inverses). Nos valeurs sont du RGB565 normal, donc
+// setSwapBytes(true) est obligatoire, sinon le rose devient vert d'eau.
+uint16_t spriteBuf[114 * 114];
+void drawSprite(const SpriteDef& def, int cx, int bottomY, int bob = 0,
+                int targetH = 0) {
+    int h = targetH > 0 ? targetH : def.h;
+    int w = std::max(1, def.w * h / def.h);
+    for (int y = 0; y < h; ++y) {
+        int sy = y * def.h / h;
+        for (int x = 0; x < w; ++x) {
+            int sx = x * def.w / w;
+            spriteBuf[y * w + x] = kPalette[def.data[sy * def.w + sx]];
+        }
+    }
+    canvas.setSwapBytes(true);
+    canvas.pushImage(cx - w / 2, bottomY - h + bob, w, h, spriteBuf,
+                     (uint16_t)0x0000);
+    canvas.setSwapBytes(false);
+}
+
+void drawMoodBubble(int x, int y) {
+    // Humeur des animaux (et du rose bebe) : bulle + icone lisible.
+    Mood m = mood();
+    if (m == Mood::Happy) return;
+    canvas.fillCircle(x, y, 15, C_WHITE);
+    canvas.fillTriangle(x - 8, y + 10, x - 2, y + 12, x - 12, y + 20, C_WHITE);
+    if (m == Mood::Sick) {
+        canvas.fillRect(x - 3, y - 9, 6, 18, C_RED);
+        canvas.fillRect(x - 9, y - 3, 18, 6, C_RED);
+    } else if (m == Mood::Tired) {
+        canvas.setTextColor(C_BLUE, C_WHITE);
+        canvas.setFont(&lgfx::fonts::Font4);
+        canvas.setTextDatum(middle_center);
+        canvas.drawString("Z", x, y + 1);
+        canvas.setTextDatum(top_left);
+    } else {  // triste : larme
+        canvas.fillTriangle(x, y - 10, x - 6, y + 2, x + 6, y + 2, C_BLUE);
+        canvas.fillCircle(x, y + 4, 6, C_BLUE);
+    }
 }
 
 void drawPico(int cx, int bottomY, int bob = 0) {
     Mood m = mood();
-    if (stage() == 0) {
-        drawSprite(kSpriteBaby, kSpriteBabyW, kSpriteBabyH, cx, bottomY, bob);
-    } else if (m == Mood::Sad || m == Mood::Sick) {
-        drawSprite(kSpriteSad, kSpriteSadW, kSpriteSadH, cx, bottomY, bob);
-    } else if (m == Mood::Tired) {
-        drawSprite(kSpriteTired, kSpriteTiredW, kSpriteTiredH, cx, bottomY, bob);
-    } else if (stage() == 1) {
-        drawSprite(kSpriteChild, kSpriteChildW, kSpriteChildH, cx, bottomY, bob);
+    if (pet.species == 0 && stage() >= 1 && (m == Mood::Sad || m == Mood::Sick)) {
+        drawSprite(kSpriteSad, cx, bottomY, bob);
+    } else if (pet.species == 0 && stage() >= 1 && m == Mood::Tired) {
+        drawSprite(kSpriteTired, cx, bottomY, bob);
     } else {
-        drawSprite(kSpriteAdult, kSpriteAdultW, kSpriteAdultH, cx, bottomY, bob);
+        drawSprite(kSpeciesSprites[pet.species][stage()], cx, bottomY, bob);
+        drawMoodBubble(cx + 46, bottomY - 96);
     }
-    if (m == Mood::Sick) {  // croix de maladie
+    if (m == Mood::Sick && pet.species == 0 && stage() >= 1) {
         canvas.fillRect(cx + 34, bottomY - 118, 5, 15, C_RED);
         canvas.fillRect(cx + 29, bottomY - 113, 15, 5, C_RED);
     }
@@ -170,11 +220,26 @@ void drawStar(int x, int y, int r, uint16_t c) {
     canvas.fillTriangle(x, y + r, x - r, y - r / 3, x + r, y - r / 3, c);
 }
 
-void textCenter(const char* s, int y, uint16_t color, int size = 1) {
+// Grandes polices partout : Font4 (26 px) titres, Font2 (16 px) texte.
+void fontTitle() { canvas.setFont(&lgfx::fonts::Font4); canvas.setTextSize(1); }
+void fontBody() { canvas.setFont(&lgfx::fonts::Font2); canvas.setTextSize(1); }
+
+void textCenter(const char* s, int y, uint16_t color, bool title = false) {
+    if (title) fontTitle(); else fontBody();
     canvas.setTextColor(color, C_BLACK);
-    canvas.setTextSize(size);
     canvas.setTextDatum(middle_center);
     canvas.drawString(s, canvas.width() / 2, y);
+    canvas.setTextDatum(top_left);
+}
+
+// Aide boutons en gros, une ligne : "B suivant  A ok" tient en Font2.
+void drawHints(const char* left, const char* right) {
+    fontBody();
+    canvas.setTextColor(C_DIM, C_BLACK);
+    canvas.setTextDatum(middle_left);
+    canvas.drawString(left, 4, canvas.height() - 11);
+    canvas.setTextDatum(middle_right);
+    canvas.drawString(right, canvas.width() - 4, canvas.height() - 11);
     canvas.setTextDatum(top_left);
 }
 
@@ -182,171 +247,194 @@ void textCenter(const char* s, int y, uint16_t color, int size = 1) {
 void drawBattery() {
     int level = M5.Power.getBatteryLevel();
     bool charging = M5.Power.isCharging();
-    canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setTextSize(1);
-    canvas.setCursor(64, 6);
-    if (level >= 0) canvas.printf("%d%%", level);
-    canvas.drawRoundRect(96, 5, 28, 11, 2, C_DIM);
-    canvas.fillRect(125, 8, 3, 5, C_DIM);
+    fontBody();
+    canvas.setTextColor(C_WHITE, C_BLACK);
+    canvas.setTextDatum(middle_right);
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%d%%", std::max(0, level));
+    canvas.drawString(buf, 131, 10);
+    canvas.setTextDatum(top_left);
+    canvas.drawRoundRect(98, 20, 28, 13, 3, C_DIM);
+    canvas.fillRect(127, 24, 3, 5, C_DIM);
     if (level > 0) {
         uint16_t c = level < 20 ? C_RED : C_MINT;
-        canvas.fillRoundRect(98, 7, 24 * level / 100, 7, 2, c);
+        canvas.fillRoundRect(100, 22, 24 * level / 100, 9, 2, c);
     }
     if (charging) {  // eclair
-        canvas.fillTriangle(108, 3, 114, 3, 109, 10, C_AMBER);
-        canvas.fillTriangle(114, 8, 108, 15, 110, 8, C_AMBER);
+        canvas.fillTriangle(109, 18, 117, 18, 111, 27, C_AMBER);
+        canvas.fillTriangle(117, 25, 109, 34, 112, 25, C_AMBER);
     }
 }
 
 void drawGauge(const char* label, float v, int y) {
-    canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setTextSize(1);
-    canvas.setCursor(6, y);
-    canvas.print(label);
-    canvas.drawRoundRect(52, y, 77, 7, 3, C_DIM);
+    fontBody();
+    canvas.setTextColor(C_WHITE, C_BLACK);
+    canvas.setTextDatum(middle_left);
+    canvas.drawString(label, 4, y + 6);
+    canvas.setTextDatum(top_left);
+    canvas.drawRoundRect(64, y, 67, 12, 4, C_DIM);
     uint16_t c = v < 25 ? C_RED : (v < 45 ? C_AMBER : C_MINT);
-    if (v > 2) canvas.fillRoundRect(53, y + 1, static_cast<int>(75 * v / 100), 5, 2, c);
+    if (v > 2) canvas.fillRoundRect(66, y + 2, static_cast<int>(63 * v / 100), 8, 3, c);
 }
 
 void drawHome() {
     canvas.fillScreen(C_BLACK);
+    fontTitle();
     canvas.setTextColor(C_PINK, C_BLACK);
-    canvas.setTextSize(1);
-    canvas.setCursor(6, 6);
-    canvas.print("PICO");
-    drawBattery();
+    canvas.setTextDatum(middle_left);
+    // Nom court en Font4 ; "Pingouin" tient juste avant la batterie.
+    canvas.drawString(kSpeciesNames[pet.species], 4, 14);
+    canvas.setTextDatum(top_left);
     int bob = (millis() / 450) % 2 ? -2 : 0;  // respiration
-    drawPico(67, 158, bob);
-    const char* needs[] = {"", "", "", ""};
+    drawPico(67, 140, bob);
+    drawBattery();
     float vals[4] = {pet.hunger, pet.joy, pet.energy, pet.clean};
-    const char* labels[4] = {"Faim", "Joie", "Energie", "Propre"};
+    const char* labels[4] = {"Faim", "Joie", "Forme", "Propre"};
     int worst = 0;
     for (int i = 1; i < 4; ++i) if (vals[i] < vals[worst]) worst = i;
     if (vals[worst] < 35) {
-        const char* msg[4] = {"J'ai faim !", "Je m'ennuie...", "Fatigue...",
-                              "Je suis sale !"};
-        textCenter(msg[worst], 166, C_AMBER);
+        const char* msg[4] = {"J'ai faim !", "Ennui...", "Fatigue...",
+                              "Je suis sale"};
+        textCenter(msg[worst], 152, C_AMBER, true);
     } else {
         char age[24];
-        if (pet.ageSec < 3600) snprintf(age, sizeof(age), "%lu min", pet.ageSec / 60);
-        else if (pet.ageSec < 86400) snprintf(age, sizeof(age), "%lu h", pet.ageSec / 3600);
-        else snprintf(age, sizeof(age), "Jour %lu", pet.ageSec / 86400 + 1);
-        textCenter(age, 166, C_DIM);
+        const char* st[4] = {"Naissance", "Bebe", "Enfant", "Adulte"};
+        if (stage() == 0) snprintf(age, sizeof(age), "%s", st[stage()]);
+        else if (pet.ageSec < 86400) snprintf(age, sizeof(age), "%s %lu h", st[stage()], pet.ageSec / 3600);
+        else snprintf(age, sizeof(age), "%s J%lu", st[stage()], pet.ageSec / 86400 + 1);
+        textCenter(age, 152, C_DIM, true);
     }
-    (void)needs;
-    for (int i = 0; i < 4; ++i) drawGauge(labels[i], vals[i], 178 + i * 13);
-    canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setCursor(6, 231);
-    canvas.print("A soins   B jeux");
+    for (int i = 0; i < 4; ++i) drawGauge(labels[i], vals[i], 164 + i * 15);
+    drawHints("A soins", "B jeux");
     canvas.pushSprite(0, 0);
 }
 
 const char* kMenuItems[] = {"Nourrir", "Jouer", "Laver", "Dormir",
-                            "Soigner", "Eteindre", "Recommencer"};
+                            "Soigner", "Eteindre", "Repartir"};
 constexpr int kMenuCount = 7;
+constexpr int kMenuVisible = 5;  // gros items, defilement
 
 void drawMenu() {
     canvas.fillScreen(C_BLACK);
-    textCenter("S'occuper", 18, C_PINK, 2);
-    for (int i = 0; i < kMenuCount; ++i) {
-        int y = 48 + i * 24;
-        if (i == menuIndex) canvas.fillRoundRect(10, y - 4, 115, 20, 6, C_PINK);
-        canvas.setTextColor(i == menuIndex ? C_BLACK : C_WHITE, C_BLACK);
-        canvas.setTextSize(1);
-        canvas.setCursor(20, y);
-        canvas.print(kMenuItems[i]);
+    textCenter("S'occuper", 18, C_PINK, true);
+    int first = std::max(0, std::min(menuIndex - kMenuVisible / 2,
+                                     kMenuCount - kMenuVisible));
+    for (int row = 0; row < kMenuVisible; ++row) {
+        int i = first + row;
+        int y = 48 + row * 34;
+        if (i == menuIndex) canvas.fillRoundRect(6, y, 123, 30, 8, C_PINK);
+        fontTitle();
+        canvas.setTextColor(i == menuIndex ? C_BLACK : C_WHITE,
+                            i == menuIndex ? C_PINK : C_BLACK);
+        canvas.setTextDatum(middle_left);
+        canvas.drawString(kMenuItems[i], 16, y + 16);
+        canvas.setTextDatum(top_left);
     }
-    canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setCursor(6, 228);
-    canvas.print("B suivant  A ok  C retour");
+    drawHints("B suiv.", "A ok  C ret.");
     canvas.pushSprite(0, 0);
 }
 
 void drawCare() {
     canvas.fillScreen(C_BLACK);
     uint32_t t = millis() - screenSinceMs;
-    drawPico(67, 170, (t / 200) % 2 ? -3 : 0);
+    drawPico(67, 158, (t / 200) % 2 ? -3 : 0);
     if (careKind == 0) {  // pomme qui descend
-        int y = 30 + std::min<uint32_t>(t / 8, 70);
-        canvas.fillCircle(67, y, 11, C_RED);
+        int y = 26 + std::min<uint32_t>(t / 8, 62);
+        canvas.fillCircle(67, y, 12, C_RED);
         canvas.fillCircle(63, y - 4, 3, C_WHITE);
-        canvas.drawLine(67, y - 11, 71, y - 18, C_MINT);
-        textCenter("Miam !", 196, C_WHITE, 2);
+        canvas.drawLine(67, y - 12, 72, y - 20, C_MINT);
+        textCenter("Miam !", 190, C_WHITE, true);
     } else if (careKind == 1) {  // bulles
         for (int i = 0; i < 10; ++i) {
             int x = 18 + (i * 37) % 100;
             int y = 150 - (t / 6 + i * 23) % 130;
-            canvas.drawCircle(x, y, 4 + i % 4, C_BLUE);
+            canvas.drawCircle(x, y, 5 + i % 4, C_BLUE);
         }
-        textCenter("Tout propre !", 196, C_WHITE, 2);
+        textCenter("Tout propre", 190, C_WHITE, true);
     } else if (careKind == 2) {  // Zzz
         canvas.setTextColor(C_BLUE, C_BLACK);
+        fontTitle();
         for (int i = 0; i < 3; ++i) {
-            canvas.setTextSize(1 + i);
-            canvas.setCursor(92 + i * 10, 70 - i * 22 - (t / 300) % 4);
+            canvas.setCursor(94 + i * 12, 44 - i * 4 - (t / 300) % 4);
             canvas.print("Z");
         }
-        textCenter("Bonne nuit", 196, C_WHITE, 2);
+        textCenter("Bonne nuit", 190, C_WHITE, true);
     } else {  // coeurs
         for (int i = 0; i < 5; ++i) {
             int x = 24 + i * 22;
             int y = 90 - (t / 10 + i * 17) % 60;
-            drawHeart(x, y, 7, C_PINK);
+            drawHeart(x, y, 8, C_PINK);
         }
-        textCenter("Ca va mieux !", 196, C_WHITE, 2);
+        textCenter("Mieux !", 190, C_WHITE, true);
     }
     canvas.pushSprite(0, 0);
 }
 
 void drawEgg() {
     canvas.fillScreen(C_BLACK);
-    textCenter("Un oeuf...", 26, C_PINK, 2);
+    textCenter("Un oeuf...", 24, C_PINK, true);
+    textCenter("Qui est dedans ?", 52, C_DIM);
     int wob = (millis() / 180) % 2 ? 3 : -3;  // il bouge
-    drawSprite(kSpriteEgg, kSpriteEggW, kSpriteEggH, 67 + wob, 168);
-    if ((millis() / 500) % 2) textCenter("A : eclore !", 196, C_WHITE);
+    drawSprite(kSpriteEgg, 67 + wob, 176);
+    if ((millis() / 500) % 2) textCenter("A : eclore !", 206, C_WHITE, true);
+    canvas.pushSprite(0, 0);
+}
+
+void drawHatch() {
+    // Surprise : l'espece tiree au hasard a l'eclosion, en gros.
+    canvas.fillScreen(C_BLACK);
+    textCenter("Surprise !", 22, C_PINK, true);
+    drawSprite(kSpeciesSprites[pet.species][0], 67, 158,
+               (millis() / 300) % 2 ? -3 : 0);
+    textCenter("C'est un", 178, C_DIM, true);
+    textCenter(kSpeciesNames[pet.species], 208, C_WHITE, true);
+    drawHints("", "A ok");
     canvas.pushSprite(0, 0);
 }
 
 void drawConfirmReset() {
     canvas.fillScreen(C_BLACK);
-    textCenter("Recommencer ?", 60, C_RED, 2);
-    textCenter("Pico repartira", 100, C_WHITE);
-    textCenter("d'un oeuf.", 116, C_WHITE);
-    textCenter("A : oui", 160, C_AMBER);
-    textCenter("C : non", 180, C_DIM);
+    textCenter("Repartir", 44, C_RED, true);
+    textCenter("Nouvelle", 92, C_WHITE, true);
+    textCenter("creature ?", 122, C_WHITE, true);
+    textCenter("A : oui", 172, C_AMBER, true);
+    textCenter("C : non", 206, C_DIM, true);
     canvas.pushSprite(0, 0);
 }
 
 void drawBye() {
     canvas.fillScreen(C_BLACK);
-    drawSprite(kSpriteTired, kSpriteTiredW, kSpriteTiredH, 67, 150);
-    textCenter("A bientot !", 172, C_PINK, 2);
-    textCenter("Progression", 200, C_DIM);
-    textCenter("sauvegardee", 214, C_DIM);
+    if (pet.species == 0) drawSprite(kSpriteTired, 67, 140);
+    else drawSprite(kSpeciesSprites[pet.species][stage()], 67, 140);
+    textCenter("A bientot !", 164, C_PINK, true);
+    textCenter("Sauvegarde", 200, C_DIM, true);
+    textCenter("faite", 228, C_DIM, true);
     canvas.pushSprite(0, 0);
 }
 
 const char* kGameNames[] = {"Course", "Pommes", "Souffle", "Etoiles"};
-const char* kGameHelp[] = {"A sauter B baisser", "Incline l'appareil",
-                           "Souffle sur le micro", "Incline vers l'etoile"};
+const char* kGameHelp[] = {"A sauter, B bas", "Incline l'appareil",
+                           "Souffle sur le micro", "Incline l'appareil"};
 
 void drawGameSelect() {
     canvas.fillScreen(C_BLACK);
-    textCenter("Jouer", 18, C_PINK, 2);
+    textCenter("Jouer", 18, C_PINK, true);
     for (int i = 0; i < 4; ++i) {
-        int y = 56 + i * 34;
-        if (i == gameIndex) canvas.fillRoundRect(10, y - 5, 115, 24, 6, C_PINK);
-        canvas.setTextColor(i == gameIndex ? C_BLACK : C_WHITE, C_BLACK);
-        canvas.setTextSize(1);
-        canvas.setCursor(20, y);
-        canvas.print(kGameNames[i]);
-        canvas.setTextColor(C_DIM, C_BLACK);
-        canvas.setCursor(20, y + 12);
+        int y = 44 + i * 42;
+        if (i == gameIndex) canvas.fillRoundRect(6, y, 123, 38, 8, C_PINK);
+        fontTitle();
+        canvas.setTextColor(i == gameIndex ? C_BLACK : C_WHITE,
+                            i == gameIndex ? C_PINK : C_BLACK);
+        canvas.setTextDatum(middle_left);
+        canvas.drawString(kGameNames[i], 16, y + 14);
+        canvas.setTextDatum(top_left);
+        fontBody();
+        canvas.setTextColor(i == gameIndex ? C_BLACK : C_DIM,
+                            i == gameIndex ? C_PINK : C_BLACK);
+        canvas.setCursor(16, y + 26);
         canvas.print(kGameHelp[i]);
     }
-    canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setCursor(6, 228);
-    canvas.print("B suivant  A ok  C retour");
+    drawHints("B suiv.", "A ok  C ret.");
     canvas.pushSprite(0, 0);
 }
 
@@ -380,7 +468,7 @@ void startGame(GameId id) {
     go(Screen::Game);
 }
 
-void endGame() {
+void endGame(bool toHome = false) {
     if (gameId == GameId::Blow) {
         M5.Mic.end();
         M5.Speaker.begin();
@@ -392,15 +480,23 @@ void endGame() {
     pet.hunger = clampGauge(pet.hunger - 3);
     save();
     setPortrait();  // retour automatique en portrait
-    go(Screen::Result);
+    // C pendant un jeu : sortie immediate vers l'ecran principal,
+    // joie et score acquis sont sauvegardes ci-dessus.
+    go(toHome ? Screen::Home : Screen::Result);
     beep(880, 90); beep(1180, 120);
 }
 
 void drawSmallPico(int cx, int bottomY) {
-    if (stage() == 0)
-        drawSprite(kSpriteBabySmall, kSpriteBabySmallW, kSpriteBabySmallH, cx, bottomY);
-    else
-        drawSprite(kSpriteChildSmall, kSpriteChildSmallW, kSpriteChildSmallH, cx, bottomY);
+    // Sprite de l'espece et du stade courants, reduit pour les jeux.
+    drawSprite(kSpeciesSprites[pet.species][stage()], cx, bottomY, 0, 48);
+}
+
+void drawExitHint() {
+    fontBody();
+    canvas.setTextColor(C_AMBER, C_BLACK);
+    canvas.setTextDatum(middle_right);
+    canvas.drawString("C sortir", 236, 126);
+    canvas.setTextDatum(top_left);
 }
 
 void drawCactus(int x, int h) {
@@ -416,7 +512,7 @@ bool updateRun(float dt) {
         if (runY <= 0) { runVy = 265; beep(660, 50); }
     }
     if (M5.BtnB.wasPressed() && runOver) { endGame(); return true; }
-    if (M5.BtnC.wasPressed()) { endGame(); return true; }
+    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
     if (!runOver) {
         ducking = M5.BtnB.isPressed() && runY <= 0;
         if (runY > 0 || runVy > 0) {
@@ -471,15 +567,20 @@ bool updateRun(float dt) {
         }
     }
     drawSmallPico(44, 112 - static_cast<int>(runY) + (ducking ? 14 : 0));
+    fontTitle();
     canvas.setTextColor(C_DIM, C_BLACK);
-    canvas.setCursor(6, 5); canvas.printf("HI %04d", pet.hiRun);
+    canvas.setCursor(6, 2); canvas.printf("HI %d", pet.hiRun);
     canvas.setTextColor(C_WHITE, C_BLACK);
-    canvas.setCursor(196, 5); canvas.printf("%04d", gameScore);
+    canvas.setTextDatum(top_right);
+    canvas.drawString(String(gameScore), 234, 2);
+    canvas.setTextDatum(top_left);
     if (runOver) {
-        textCenter("AIE !", 40, C_PINK, 2);
-        char buf[32]; snprintf(buf, sizeof(buf), "Score %d - A : fin", gameScore);
-        textCenter(buf, 66, C_WHITE);
+        textCenter("AIE !", 42, C_PINK, true);
+        char buf[32]; snprintf(buf, sizeof(buf), "Score %d", gameScore);
+        textCenter(buf, 72, C_WHITE, true);
+        textCenter("A : fin", 98, C_DIM);
     }
+    drawExitHint();
     canvas.pushSprite(0, 0);
     return false;
 }
@@ -496,6 +597,7 @@ float tiltY() {
 }
 
 bool updateApples(float dt) {
+    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     picoX += tiltX() * 260 * dt;
     if (M5.BtnA.isPressed()) picoX += 130 * dt;   // secours boutons
@@ -514,7 +616,7 @@ bool updateApples(float dt) {
     }
     drops.erase(std::remove_if(drops.begin(), drops.end(),
                                [](const Drop& d) { return d.y > 130; }), drops.end());
-    if (elapsed > 30000 || M5.BtnC.wasPressed()) { endGame(); return true; }
+    if (elapsed > 30000) { endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     canvas.fillCircle(20, 8, 16, C_MINT); canvas.fillCircle(220, 8, 16, C_MINT);
     canvas.drawFastHLine(0, 113, 240, C_DIM);
@@ -523,14 +625,19 @@ bool updateApples(float dt) {
         canvas.drawLine(d.x, d.y - 6, d.x + 3, d.y - 11, C_MINT);
     }
     drawSmallPico(static_cast<int>(picoX), 112);
+    fontTitle();
     canvas.setTextColor(C_WHITE, C_BLACK);
-    canvas.setCursor(6, 5); canvas.printf("POMMES %d", gameScore);
-    canvas.setCursor(196, 5); canvas.printf("%lus", (30000 - elapsed) / 1000);
+    canvas.setCursor(6, 2); canvas.printf("Pommes %d", gameScore);
+    canvas.setTextDatum(top_right);
+    canvas.drawString(String((30000 - elapsed) / 1000) + "s", 234, 2);
+    canvas.setTextDatum(top_left);
+    drawExitHint();
     canvas.pushSprite(0, 0);
     return false;
 }
 
 bool updateBlow(float dt) {
+    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     if (millis() - lastMicMs > 90) {
         lastMicMs = millis();
@@ -544,7 +651,7 @@ bool updateBlow(float dt) {
     if (M5.BtnA.isPressed()) power = std::max(power, 14.0f);  // secours si micro muet
     cloudX += power * dt * 2.2f;
     gameScore = static_cast<int>(std::min(100.0f, cloudX));
-    if (cloudX >= 100 || elapsed > 25000 || M5.BtnC.wasPressed()) { endGame(); return true; }
+    if (cloudX >= 100 || elapsed > 25000) { endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     // soleil qui reapparait
     int sunX = 36;
@@ -569,13 +676,14 @@ bool updateBlow(float dt) {
     drawSmallPico(52, 112);
     canvas.drawRoundRect(70, 118, 120, 8, 3, C_DIM);
     canvas.fillRoundRect(71, 119, static_cast<int>(118 * cloudX / 100), 6, 2, C_MINT);
-    canvas.setTextColor(C_WHITE, C_BLACK);
-    canvas.setCursor(6, 5); canvas.print("SOUFFLE !");
+    textCenter("SOUFFLE !", 16, C_WHITE, true);
+    drawExitHint();
     canvas.pushSprite(0, 0);
     return false;
 }
 
 bool updateStars(float dt) {
+    if (M5.BtnC.wasPressed()) { endGame(true); return true; }
     uint32_t elapsed = millis() - gameStartMs;
     picoX += tiltX() * 240 * dt;
     picoY += tiltY() * 200 * dt;
@@ -587,29 +695,33 @@ bool updateStars(float dt) {
         gameScore++; beep(1320, 70);
         starX = 30 + random(180); starY = 22 + random(75);
     }
-    if (elapsed > 30000 || gameScore >= 10 || M5.BtnC.wasPressed()) { endGame(); return true; }
+    if (elapsed > 30000 || gameScore >= 10) { endGame(); return true; }
     canvas.fillScreen(C_BLACK);
     for (int i = 0; i < 24; ++i)
         canvas.drawPixel((i * 47) % 240, (i * 29) % 120, C_DIM);
     drawStar(static_cast<int>(starX), static_cast<int>(starY), 10, C_AMBER);
     drawSmallPico(static_cast<int>(picoX), static_cast<int>(picoY));
+    fontTitle();
     canvas.setTextColor(C_WHITE, C_BLACK);
-    canvas.setCursor(6, 5); canvas.printf("ETOILES %d/10", gameScore);
-    canvas.setCursor(196, 5); canvas.printf("%lus", (30000 - elapsed) / 1000);
+    canvas.setCursor(6, 2); canvas.printf("Etoiles %d/10", gameScore);
+    canvas.setTextDatum(top_right);
+    canvas.drawString(String((30000 - elapsed) / 1000) + "s", 234, 2);
+    canvas.setTextDatum(top_left);
+    drawExitHint();
     canvas.pushSprite(0, 0);
     return false;
 }
 
 void drawResult() {
     canvas.fillScreen(C_BLACK);
-    drawPico(67, 150, (millis() / 300) % 2 ? -3 : 0);
+    drawPico(67, 148, (millis() / 300) % 2 ? -3 : 0);
     for (int i = 0; i < 4; ++i)
         drawHeart(28 + i * 26, 34 - (millis() / 12 + i * 13) % 22, 6, C_PINK);
     char buf[40];
     snprintf(buf, sizeof(buf), "Score : %d", gameScore);
-    textCenter(buf, 176, C_WHITE, 2);
-    textCenter("Joie en hausse !", 202, C_MINT);
-    textCenter("A : retour", 226, C_DIM);
+    textCenter(buf, 172, C_WHITE, true);
+    textCenter("Joie +", 202, C_MINT, true);
+    drawHints("", "A retour");
     canvas.pushSprite(0, 0);
 }
 
@@ -647,11 +759,19 @@ void handleButtons() {
         case Screen::Egg:
             if (M5.BtnA.wasPressed()) {
                 pet = Pet{};
+                // Tirage aleatoire parmi les 10 especes, sauvegarde
+                // immediatement en flash pour toute la vie de la creature.
+                pet.species = static_cast<int>(esp_random() % kSpeciesCount);
+                pet.chosen = true;
                 pet.hatched = true;
                 save();
                 beep(660, 80); beep(880, 80); beep(1320, 140);
-                go(Screen::Home);
+                go(Screen::Hatch);
             }
+            break;
+        case Screen::Hatch:
+            if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed() || M5.BtnC.wasPressed())
+                go(Screen::Home);
             break;
         case Screen::Home:
             if (M5.BtnA.wasPressed()) { menuIndex = 0; go(Screen::Menu); }
@@ -676,7 +796,7 @@ void handleButtons() {
             if (M5.BtnA.wasPressed()) {
                 pet = Pet{};
                 save();
-                go(Screen::Egg);
+                go(Screen::Egg);  // nouvel oeuf = nouveau tirage
             }
             if (M5.BtnC.wasPressed() || M5.BtnB.wasPressed()) go(Screen::Home);
             break;
@@ -772,7 +892,9 @@ void loop() {
     } else {
         handleButtons();
         if (screen == Screen::Care && now - screenSinceMs > 1800) go(Screen::Home);
+        if (screen == Screen::Hatch && now - screenSinceMs > 5000) go(Screen::Home);
         switch (screen) {
+            case Screen::Hatch: drawHatch(); break;
             case Screen::Egg: drawEgg(); break;
             case Screen::Home: drawHome(); break;
             case Screen::Menu: drawMenu(); break;
